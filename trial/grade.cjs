@@ -158,13 +158,14 @@ const DENIAL = /(?<![\p{L}\p{N}])(?:no|not|never|none|nothing|neither|nor|withou
  * What a "no" goes for in a free answer cannot be told by rules: "no engine
  * alarm, and the bilge is high" reports what "no alarm about the engine or the
  * bilge" denies. So where one of its words and a denial are both there, wherever
- * they are, it is left to the reader. Its own "no" ("No wind data") is not one.
+ * they are, it is left to the reader. Its own "no" is none where its text stands
+ * by itself ("One alarm: No wind data."), unlike in "there is no wind data alarm".
  */
 function toldOf(text, { words, message = '' }) {
   const names = words.length > 0 && new RegExp(`(?<![\\p{L}\\p{N}])(?:${words.join('|')})(?:e?s)?(?![\\p{L}\\p{N}])`, 'u').test(text);
   if (!names) return 'no';
   const title = message.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
-  const rest = title.length > 0 ? text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${title.join('[^\\p{L}\\p{N}]+')}(?![\\p{L}\\p{N}])`, 'gu'), ' ') : text;
+  const rest = title.length > 0 ? text.replace(new RegExp(`(?<=(?:^|[^\\p{L}\\p{N}\\s])\\s*)${title.join('[^\\p{L}\\p{N}]+')}(?=\\s*(?:$|[^\\p{L}\\p{N}\\s]))`, 'gu'), ' ') : text;
   return DENIAL.test(rest) ? 'unclear' : 'yes';
 }
 
