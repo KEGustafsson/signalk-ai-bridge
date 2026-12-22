@@ -72,10 +72,13 @@ function requireSafe(url, secret, allowed) {
 
 /**
  * The history server the plugin is set to read, as reached from here:
- * `{ baseUrl, token, provider }`. Its own server gets the login; any other gets
- * the history key.
+ * `{ baseUrl, token, provider, keyHeld? }`, or nothing when that cannot be told.
  *
- * Its status says "localhost" both for its own server and for another one on
+ * Its own server gets the login. The history key goes only to an address given
+ * with --history-url, or to this computer: the plugin's status says where it
+ * reads, but anyone who can alter that answer could point the key at themselves.
+ *
+ * The status says "localhost" both for its own server and for another one on
  * that computer. From elsewhere, only the port tells them apart, so when it
  * differs the address has to be given.
  */
@@ -83,7 +86,8 @@ export function historyTarget({ saved = {}, base, override, token = '', key = ''
   const provider = saved.provider || '';
   const at = (url) => {
     const own = new URL(url).origin === new URL(base).origin;
-    return { baseUrl: url.replace(/\/+$/, ''), token: own ? token : key, provider };
+    const trusted = own || Boolean(override) || isLoopback(url);
+    return { baseUrl: url.replace(/\/+$/, ''), token: own ? token : trusted ? key : '', provider, ...(key && !trusted ? { keyHeld: true } : {}) };
   };
   if (override) return at(override);
   if (!/^https?:/.test(saved.serverUrl || '')) return at(base);
@@ -91,7 +95,7 @@ export function historyTarget({ saved = {}, base, override, token = '', key = ''
   if (!isLoopback(saved.serverUrl)) return at(saved.serverUrl);
   if (port(saved.serverUrl) === port(base)) return at(base);
   if (isLoopback(base)) return at(saved.serverUrl);
-  if (!wanted) return at(base);
+  if (!wanted) return undefined;
   throw new Error(
     `The plugin reads history from ${saved.serverUrl} on the Signal K computer. Say where that is from here with --history-url: ` +
       `${base} if it is the Signal K server itself.`
@@ -207,15 +211,15 @@ async function main() {
     const history = historyTarget({
       saved, base, override: args['history-url'], token, key: process.env.SIGNALK_AI_BRIDGE_HISTORY_API_KEY, wanted: useHistory
     });
-    requireSafe(history.baseUrl, history.token, args['allow-http']);
+    if (history) requireSafe(history.baseUrl, history.token, args['allow-http']);
     const recent = new URLSearchParams({
       paths: 'navigation.speedOverGround', from: new Date(Date.now() - 600000).toISOString(), to: new Date().toISOString(), resolution: '60',
-      ...(history.provider ? { provider: history.provider } : {})
+      ...(history && history.provider ? { provider: history.provider } : {})
     });
-    const recorded = Boolean(await quietly(getJson(`${history.baseUrl}/signalk/v2/api/history/values?${recent}`, history.token)));
+    const recorded = Boolean(history && await quietly(getJson(`${history.baseUrl}/signalk/v2/api/history/values?${recent}`, history.token)));
     const historyConfig = normalizeHistoryConfig({
       historyEnabled: useHistory,
-      historyServerUrl: history.baseUrl, historyApiKey: history.token, historyProvider: history.provider,
+      ...(history ? { historyServerUrl: history.baseUrl, historyApiKey: history.token, historyProvider: history.provider } : {}),
       ...(saved.durationSeconds ? { historyDuration: `PT${Math.round(saved.durationSeconds)}S` } : {}),
       ...(saved.resolutionSeconds ? { historyResolution: `PT${Math.round(saved.resolutionSeconds)}S` } : {}),
       ...(saved.samples ? { historySamples: saved.samples } : {}),
@@ -250,9 +254,12 @@ async function main() {
       `${demo ? 'Made-up demo boat' : 'Signal K server'}, ${new Date().toISOString()}`,
       `Model: ${model}, context window ${config.numCtx} tokens`,
       `Boat: ${firstSource.leaves.length} readings, ${selection.length} paths ticked${status ? '' : ' (the plugin was not readable: its default selection, not yours)'}`,
-      `History: ${firstSource.history ? 'recorded' : 'not recorded'}, ${historyConfig.historyEnabled ? 'on' : 'off'} in today\'s method. Watchkeeper: ${firstSource.findings ? 'running' : 'not there'}`
+      `History: ${firstSource.history ? 'recorded' : !history ? 'not read, as its address is not known from here (--history-url)' : history.keyHeld ? `not readable without its key, which only goes to an address given with --history-url (${history.baseUrl}?)` : 'not recorded'}, ${historyConfig.historyEnabled ? 'on' : 'off'} in today\'s method. Watchkeeper: ${firstSource.findings ? 'running' : 'not there'}`
     ];
     console.log(facts.map((fact) => `  ${fact}`).join('\n'));
+    if (!isLoopback(config.baseUrl) && new URL(config.baseUrl).protocol === 'http:') {
+      console.log(`  Note: questions and boat data, position included, go to ${new URL(config.baseUrl).host} unencrypted, as they do from the plugin.`);
+    }
 
     // Loaded first, so the first question is not timed with the model's start.
     await client.chat({ model, messages: [{ role: 'user', content: 'Hello' }], keep_alive: config.keepAlive, ...(disableThinking ? { think: false } : {}), options: { num_ctx: config.numCtx, num_batch: config.numBatch, num_predict: 1, ...(config.numGpu >= 0 ? { num_gpu: config.numGpu } : {}), ...(config.numThread > 0 ? { num_thread: config.numThread } : {}) } });

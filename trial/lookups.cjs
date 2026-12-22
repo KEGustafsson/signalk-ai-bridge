@@ -256,6 +256,14 @@ function createLookups(source, dependencies = {}) {
   };
 }
 
+/**
+ * A login for the history reader. It takes one address on this computer for its
+ * own server, by a guessed port, and there uses this instead of the API key.
+ */
+function authHeadersFor(token) {
+  return token ? { authorization: `Bearer ${token}` } : {};
+}
+
 /** One path's history through the plugin's own reader, in the units the lookups speak. */
 async function historyOf(history, leaf, hours, dependencies = {}) {
   if (!history || !history.baseUrl) return { message: 'No history is recorded on this server.' };
@@ -273,7 +281,7 @@ async function historyOf(history, leaf, hours, dependencies = {}) {
       historyTimeoutMs: 15000
     }, {})
   };
-  const result = await collectHistoryContext({}, config, dependencies);
+  const result = await collectHistoryContext({}, config, dependencies, { authHeaders: authHeadersFor(history.token) });
   const series = result.series && result.series[leaf.path];
   if (!series || typeof series.first !== 'number') {
     return { message: result.message || `No history is recorded for ${leaf.path}.` };
@@ -296,4 +304,4 @@ async function historyOf(history, leaf, hours, dependencies = {}) {
   return { first, last, min, max, average, unit, hours: span, trend };
 }
 
-module.exports = { TOOLS, createLookups, groupsOf, historyOf, search };
+module.exports = { TOOLS, authHeadersFor, createLookups, groupsOf, historyOf, search };

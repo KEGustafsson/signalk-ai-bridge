@@ -2,7 +2,7 @@
 
 const { buildRuntimeOptions } = require('../lib/ai-service.cjs');
 const { createBridgeService } = require('../lib/bridge-service.cjs');
-const { groupsOf } = require('./lookups.cjs');
+const { authHeadersFor, groupsOf } = require('./lookups.cjs');
 
 /**
  * The ways of asking that the trial compares. Each returns
@@ -62,7 +62,7 @@ async function askToday({ app, config, client, question }) {
   };
   const service = createBridgeService(app, { ollamaClient: counted });
   const started = Date.now();
-  const result = await service.executeTool({ toolId: 'ask-vessel-ai', prompt: question }, config);
+  const result = await service.executeTool({ toolId: 'ask-vessel-ai', prompt: question }, config, { authHeaders: authHeadersFor(config.historyApiKey) });
   if (result.type === 'error') throw new Error(result.error.message);
   const sent = result.requestMessages.at(-1).content;
   return {

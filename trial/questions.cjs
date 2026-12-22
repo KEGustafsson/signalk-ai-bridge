@@ -103,7 +103,9 @@ const TEMPLATES = [
   ({ alarms }) => (alarms.active.length > 0 || alarms.normal > 0) && {
     id: 'alarms', kind: 'alarms', question: 'Are there any active alarms?', paths: ['notifications'],
     expect: (source) => {
-      const { active } = source.alarms;
+      const { active, normal } = source.alarms;
+      // No alarm data is not no alarms.
+      if (active.length === 0 && normal === 0) return undefined;
       if (active.length === 0) return { words: [['no active', 'no alarms', 'all alarms are normal', 'all normal', 'none', 'are normal']] };
       // Each alarm by a word of its own, from the end of its path or its message.
       return { words: active.slice(0, 4).map((alarm) => tellingWords(`${alarm.about.split('.').slice(-2).join(' ')} ${alarm.message}`)) };

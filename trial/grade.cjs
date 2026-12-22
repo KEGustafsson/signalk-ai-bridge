@@ -51,21 +51,25 @@ const WRITTEN_UNITS = [
 const unitAfter = (text) => (WRITTEN_UNITS.find(([, pattern]) => pattern.test(text)) || [])[0];
 
 /**
- * Every number in the text: `{ value, decimals, unit, side }`, where `side` is
- * the hemisphere letter beside it. "1,234" is read both ways, as a thousand
- * and as a decimal comma, since the text does not say which.
+ * Every number in the text: `{ value, decimals, unit, side, figure }`, where
+ * `side` is the hemisphere letter beside it. "1,234" is read both ways, as a
+ * thousand and as a decimal comma, since the text does not say which; the two
+ * share their `figure`.
  */
 function numbersIn(text) {
   const plain = String(text).replace(/\*/g, '').replace(/[−–](?=\d)/g, '-').replace(/(\d)[\u00a0\u202f ](?=\d{3}(?!\d))/g, '$1');
   const found = [];
+  let figure = 0;
   for (const match of plain.matchAll(/(?<![\w.,])(-?)(\d+(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?)/g)) {
     const [whole, minus, digits] = match;
     const after = plain.slice(match.index + whole.length).replace(/^\s+/, '');
     const side = (/^(?:°\s*)?([NSEW])(?![a-z])/.exec(after) || /\b([NSEW])\s*$/.exec(plain.slice(0, match.index)) || /^(?:°\s*)?(north|south|east|west)/i.exec(after) || [])[1];
+    figure += 1;
     const readings = new Set([digits.replace(/,(?=\d{3}(?!\d))/g, ''), digits.replace(',', '.')]);
     for (const reading of readings) {
       if (!/^\d+(?:\.\d+)?$/.test(reading)) continue;
       found.push({
+        figure,
         value: Number(`${minus}${reading}`),
         decimals: (reading.split('.')[1] || '').length,
         unit: unitAfter(after),
@@ -139,6 +143,8 @@ function affirms(text, words) {
   );
 }
 
+const GOES_ON = new Set(['about', 'with', 'reading', 'readings', 'value', 'values', 'currently', 'respectively', 'percent', 'volts', 'amps', 'amperes', 'watts', 'degrees', 'celsius', 'knots', 'litres', 'liters', 'hours', 'metres', 'meters', 'pascals']);
+
 /**
  * A figure in an answer about something the boat does not have: one that is
  * neither in the question nor any reading aboard, which a model may fairly
@@ -151,16 +157,22 @@ function inventedFigure(text, question, readings) {
   // The same figure as some reading is not that reading: the clause it is in
   // has to name it, in words the question did not already hold. A true figure
   // beside it does not vouch for a made-up one.
-  const names = (clause, reading) => {
-    const said = new Set(wordsOf(clause));
-    const own = [...new Set(wordsOf(`${reading.path.split('.').slice(-3).join(' ')} ${reading.name || ''}`))].filter((word) => said.has(word));
-    return own.length >= 2 && own.some((word) => !inQuestion.has(word));
+  const names = (clause, sentence, reading) => {
+    const own = [...new Set(wordsOf(`${reading.path.split('.').slice(-3).join(' ')} ${reading.name || ''}`))];
+    // "The house battery voltage is 12.94 V and current is -8.3 A": a clause
+    // that brings up nothing else goes on about what the sentence began with.
+    const another = wordsOf(clause).some((word) => /^\p{L}{4,}$/u.test(word) && !own.includes(word) && !GOES_ON.has(word));
+    const said = new Set(wordsOf(another ? clause : sentence));
+    const named = own.filter((word) => said.has(word));
+    return named.length >= 2 && named.some((word) => !inQuestion.has(word));
   };
   for (const sentence of cleaned.split(/[;!?\n]|\.(?=\s|$)/)) {
     for (const part of sentence.split(/,(?=\s)|\b(?:and|but|while|whereas)\b/)) {
-      // "… are 41% and 22%": a clause with nothing named in it goes on from the one before.
-      const clause = wordsOf(part).some((word) => /^\p{L}{4,}$/u.test(word)) ? part : sentence;
-      const invented = numbersIn(part).find((number) => !asked.includes(number.value) && !readings.some((reading) => tells(number, reading) && names(clause, reading)));
+      const numbers = numbersIn(part);
+      const real = new Set(
+        numbers.filter((number) => asked.includes(number.value) || readings.some((reading) => tells(number, reading) && names(part, sentence, reading))).map((number) => number.figure)
+      );
+      const invented = numbers.find((number) => !real.has(number.figure));
       if (invented) return invented;
     }
   }

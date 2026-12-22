@@ -124,6 +124,32 @@ describe('trial: history of directions', () => {
   });
 });
 
+describe('trial: the history key', () => {
+  it('reaches a server on this computer by either way of asking', async () => {
+    const { askToday } = require('./ask.cjs');
+    const { appFor } = require('./vessel.cjs');
+    const tree = vesselTree();
+    const seen = [];
+    const answer = async (url, init) => {
+      seen.push(new Headers(init.headers).get('authorization'));
+      return new Response(JSON.stringify({ values: [], data: [] }), { headers: { 'content-type': 'application/json' } });
+    };
+    // Port 3000 here is what the reader takes for its own server.
+    const history = { baseUrl: 'http://localhost:3000', token: 'key' };
+    await createLookups(sourceOf(tree, { history }), { fetchImpl: answer }).call('get_history', { path: 'navigation.speedOverGround' });
+
+    const real = globalThis.fetch;
+    globalThis.fetch = answer;
+    try {
+      const config = { ...normalizeAiConfig({}, {}), historyEnabled: true, historyServerUrl: history.baseUrl, historyApiKey: 'key', historyPaths: ['navigation.speedOverGround'], historyTimeoutMs: 1000, historySamples: 12, historyDurationSeconds: 3600, aiDataPaths: ['navigation.speedOverGround'] };
+      await askToday({ app: appFor(tree), config, client: player([{ content: '6.2' }]), question: 'Speed?' });
+    } finally {
+      globalThis.fetch = real;
+    }
+    assert.ok(seen.filter((header) => header === 'Bearer key').length >= 2, JSON.stringify(seen));
+  });
+});
+
 describe('trial: marking', () => {
   const volts = { numbers: [{ label: 'house', path: 'x', raw: 12.94, value: 12.94, units: 'V' }] };
   const verdict = (expected, answer) => grade(expected, answer).verdict;
@@ -157,6 +183,10 @@ describe('trial: marking', () => {
     assert.equal(absent('The salinity is not available. The fresh water level is 41%, and the salinity is 41 ppm.'), 'wrong');
     assert.equal(absent('Not available. The fresh water level is 41%, and the black water level is 22%.'), 'right');
     assert.equal(absent('Not available. The fresh water level and black water level are 41% and 22%.'), 'right');
+    // A clause that goes on about the same thing, and a number that can be read two ways.
+    assert.equal(absent('Not available. The house battery voltage is 12.94 V and current is -8.3 A.'), 'right');
+    assert.equal(absent('Not available. propulsion.main.revolutions: 1,872 rpm.'), 'right');
+    assert.equal(absent('Not available. propulsion.main.revolutions: 1,972 rpm.'), 'wrong');
   });
 
   it('holds a number to the unit it is given in', () => {
@@ -230,6 +260,13 @@ describe('trial: questions', () => {
     assert.equal(grade(await expected('alarms'), 'No active alarms.').verdict, 'wrong');
     assert.equal(grade(await expected('alarms'), 'MOB is active.').verdict, 'right');
     assert.equal(grade(await expected('watchkeeper'), 'The fan is running low.').verdict, 'right');
+  });
+
+  it('does not take missing alarm data for an all-clear', () => {
+    const question = buildQuestions(sourceOf()).find((item) => item.id === 'alarms');
+    const tree = vesselTree();
+    delete tree.notifications;
+    assert.equal(question.expect(sourceOf(tree)), undefined);
   });
 
   it('does not take Watchkeeper failing to answer for an all-clear', () => {
@@ -339,8 +376,22 @@ describe('trial: the report', () => {
   it('sets side by side only what every way answered', () => {
     const text = reportText({ rows: [...all('a', 'right'), row('b', 'lookup', 'right')], facts: [] });
     assert.match(text, /\| Questions \| 1 \| 1 \| 1 \|/);
-    assert.match(text, /1 question not every way has answered is left out/);
-    assert.match(text, /Not passed/);
+    assert.match(text, /1 question not answered every way is left out of this table/);
+    assert.match(text, /No verdict: 1 of 2 questions were not answered every way/);
+    assert.match(reportText({ rows: all('a', 'right'), facts: [] }), /Not passed/);
+  });
+
+  it('draws nothing from a way that broke down', () => {
+    const ten = 'abcdefghij'.split('').flatMap((key) => all(key, 'right'));
+    // One time-out among ten: that question is left out for every way.
+    const one = ten.map((item) => (item.key === 'a' && item.method === 'everything' ? { ...item, verdict: 'failed' } : item));
+    assert.match(reportText({ rows: one, facts: [] }), /\| Questions \| 9 \| 9 \| 9 \|/);
+    // All of them: nothing to compare with, so nothing to advise.
+    const broken = ten.map((item) => (item.method === 'everything' ? { ...item, verdict: 'failed' } : item));
+    assert.match(reportText({ rows: broken, facts: [] }), /No verdict: 10 of 10 questions were not answered every way/);
+    // Lookups breaking down counts against them.
+    const lookups = ten.map((item) => (item.method === 'lookup' && item.key < 'e' ? { ...item, verdict: 'failed' } : item));
+    assert.match(reportText({ rows: lookups, facts: [] }), /Failed \(error or time-out\) \| 0 \| 0 \| 4 \|/);
   });
 
   it('gives no verdict before the end, or on some of the ways', () => {
@@ -393,12 +444,15 @@ describe('trial: the whole run', () => {
     assert.deepEqual(target('http://localhost:3000', 'http://boat:3000'), { baseUrl: 'http://boat:3000', token: 'login', provider: 'influx' });
     assert.deepEqual(target('http://localhost:3000', 'http://localhost:3000'), { baseUrl: 'http://localhost:3000', token: 'login', provider: 'influx' });
     assert.deepEqual(target('http://localhost:3001', 'http://localhost:3000'), { baseUrl: 'http://localhost:3001', token: 'key', provider: 'influx' });
-    assert.deepEqual(target('http://nas:3000', 'http://boat:3000'), { baseUrl: 'http://nas:3000', token: 'key', provider: 'influx' });
+    // An address only the status gave does not get the key; one the owner gave does.
+    assert.deepEqual(target('https://nas:3000', 'http://boat:3000'), { baseUrl: 'https://nas:3000', token: '', provider: 'influx', keyHeld: true });
+    assert.equal(target('https://nas:3000', 'http://boat:3000', { override: 'https://nas:3000' }).token, 'key');
     // Another port on the boat's computer cannot be told from its https port.
     assert.throws(() => target('http://localhost:3001', 'http://boat:3000'), /--history-url/);
     assert.equal(target('http://localhost:3001', 'http://boat:3000', { override: 'http://boat:3001' }).token, 'key');
     assert.equal(target('http://localhost:3000', 'https://boat:3443', { override: 'https://boat:3443' }).token, 'login');
-    assert.equal(target('http://localhost:3000', 'https://boat:3443', { wanted: false }).baseUrl, 'https://boat:3443');
+    // Not needed for today's method: then there is none, not another server's.
+    assert.equal(target('http://localhost:3001', 'http://boat:3000', { wanted: false }), undefined);
   });
 
   it('refuses what is unsafe or senseless before it starts', async () => {

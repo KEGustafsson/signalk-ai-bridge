@@ -3,7 +3,8 @@
 /** What the trial has to show before the plugin is changed. Set before any result was seen. */
 const BAR = {
   mostLostOnCovered: 1,
-  slowestTypicalSeconds: 60
+  slowestTypicalSeconds: 60,
+  mostLeftOut: 0.2
 };
 
 const METHODS = { today: 'Today (ticked paths)', everything: 'Everything ticked', lookup: 'Lookups' };
@@ -64,28 +65,39 @@ function judge(today, lookup, everything) {
 
 const cell = (text) => String(text ?? '').replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ');
 
-/** The rows of questions every method answered: only those can be set side by side. */
+/**
+ * The rows of questions that can be set side by side: every method was asked,
+ * and the two that lookups have to beat gave an answer. One that broke down is
+ * no weaker for it, only not measured. Lookups breaking down stays in: it
+ * counts against them.
+ */
 function matchedRows(rows, methods) {
   const answered = new Map();
-  for (const row of rows) answered.set(row.key, new Set([...(answered.get(row.key) || []), row.method]));
-  return rows.filter((row) => methods.every((method) => answered.get(row.key).has(method)));
+  for (const row of rows) {
+    if (row.verdict === 'failed' && row.method !== 'lookup') continue;
+    answered.set(row.key, new Set([...(answered.get(row.key) || []), row.method]));
+  }
+  return rows.filter((row) => methods.every((method) => (answered.get(row.key) || new Set()).has(method)));
 }
 
 function reportText({ rows: all, facts, methods = Object.keys(METHODS), finished = true }) {
   const rows = matchedRows(all, methods);
-  const dropped = new Set(all.map((row) => row.key)).size - new Set(rows.map((row) => row.key)).size;
+  const asked = new Set(all.map((row) => row.key)).size;
+  const dropped = asked - new Set(rows.map((row) => row.key)).size;
   const sums = Object.fromEntries(methods.map((method) => [method, summarize(rows, method)]));
   const out = ['# Lookup trial', '', ...facts.map((fact) => `- ${fact}`), ''];
 
   if (!finished) {
     out.push(`**No verdict: still running, or stopped after ${all.length} answers.**`, '');
+  } else if (methods.length === Object.keys(METHODS).length && dropped > asked * BAR.mostLeftOut) {
+    out.push(`**No verdict: ${dropped} of ${asked} questions were not answered every way. Run it again.**`, '');
   } else if (methods.length === Object.keys(METHODS).length && rows.length > 0) {
     const { checks, advice } = judge(sums.today, sums.lookup, sums.everything);
     out.push(`**${advice}**`, '');
     out.push(...checks.map((check) => `- ${check.ok ? '✅' : '❌'} ${check.text}`), '');
   }
 
-  if (dropped > 0) out.push(`${dropped} question${dropped === 1 ? '' : 's'} not every way has answered ${dropped === 1 ? 'is' : 'are'} left out below.`, '');
+  if (dropped > 0) out.push(`${dropped} question${dropped === 1 ? '' : 's'} not answered every way ${dropped === 1 ? 'is' : 'are'} left out of this table.`, '');
   out.push(`| | ${methods.map((method) => METHODS[method]).join(' | ')} |`, `|---|${methods.map(() => '---:|').join('')}`);
   const row = (label, pick) => out.push(`| ${label} | ${methods.map((method) => pick(sums[method]) ?? '–').join(' | ')} |`);
   row('Questions', (sum) => sum.asked);
@@ -104,10 +116,10 @@ function reportText({ rows: all, facts, methods = Object.keys(METHODS), finished
 
   out.push('', '## Every question', '', 'The marking is automatic and can misread an answer: read the ones not marked right.', '');
   out.push(`| Question | Ticked? | ${methods.map((method) => METHODS[method]).join(' | ')} |`, `|---|---|${methods.map(() => '---|').join('')}`);
-  const keys = [...new Set(rows.map((item) => item.key))];
+  const keys = [...new Set(all.map((item) => item.key))];
   for (const key of keys) {
-    const of = (method) => rows.find((item) => item.key === key && item.method === method);
-    const any = rows.find((item) => item.key === key);
+    const of = (method) => all.find((item) => item.key === key && item.method === method);
+    const any = all.find((item) => item.key === key);
     out.push(
       `| ${cell(any.question)} | ${any.covered ? 'yes' : 'no'} | ${methods
         .map((method) => {
@@ -118,7 +130,7 @@ function reportText({ rows: all, facts, methods = Object.keys(METHODS), finished
     );
   }
 
-  const looked = rows.filter((item) => item.method === 'lookup' && item.lookups);
+  const looked = all.filter((item) => item.method === 'lookup' && item.lookups);
   if (looked.length > 0) {
     out.push('', '## What was looked up', '');
     for (const item of looked) {

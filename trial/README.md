@@ -56,6 +56,10 @@ over https, unless you add `--allow-http` on a network you trust:
 node trial/run.mjs --signalk https://<address>:3443 --ollama http://<address>:11434
 ```
 
+Ollama itself has no https, so questions and boat data, the position included, go
+to it unencrypted, as they do from the plugin. On a network you do not trust, run
+the trial on the computer Ollama is on.
+
 To see it work
 without a boat, use `--demo`: it needs only the model. `--readings 600` makes the
 made-up boat as large as yours.
@@ -111,6 +115,9 @@ Lookups pass, and are worth building in, when all four hold:
 3. they are wrong no more often than either;
 4. a typical answer takes at most 60 seconds.
 
+There is no verdict when more than one question in five was not answered every
+way, because something failed or timed out.
+
 If they do not, and ticking everything beats today's selection, the report says
 so: that is a change you can make in the panel now.
 
@@ -120,7 +127,8 @@ so: that is a change you can make in the panel now.
 - The plugin does not report its **Instructions to the model** setting, so all
   three run with the default ones.
 - With a history server of its own, the plugin's key for it is not known here: put
-  it in `SIGNALK_AI_BRIDGE_HISTORY_API_KEY`.
+  it in `SIGNALK_AI_BRIDGE_HISTORY_API_KEY`, and give the server's address with
+  `--history-url`. The key is only sent to an address you gave or to this computer.
 - The lookups also give values in friendlier units (bar, litres, %) than today's
   method. That is part of what is being tried, not of looking things up.
 - Speed is only meaningful on the computer that would answer aboard.
