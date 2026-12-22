@@ -153,6 +153,10 @@ describe('trial: marking', () => {
     assert.equal(absent('Not available. The closest: propulsion.main.oilPressure: 3.42 bar.'), 'right');
     // The same figure as a reading aboard, but not said to be that reading.
     assert.equal(absent('The salinity is not available; it is about 41.'), 'wrong');
+    // Nor does a true figure beside it vouch for it.
+    assert.equal(absent('The salinity is not available. The fresh water level is 41%, and the salinity is 41 ppm.'), 'wrong');
+    assert.equal(absent('Not available. The fresh water level is 41%, and the black water level is 22%.'), 'right');
+    assert.equal(absent('Not available. The fresh water level and black water level are 41% and 22%.'), 'right');
   });
 
   it('holds a number to the unit it is given in', () => {

@@ -148,16 +148,21 @@ function inventedFigure(text, question, readings) {
   const cleaned = text.replace(/[a-z]+ \(\d+\)/gi, '').replace(/^\s*\d+[.)]\s/gm, '');
   const asked = numbersIn(question).map((number) => number.value);
   const inQuestion = new Set(wordsOf(question));
-  // The same figure as some reading is not that reading: the sentence has to
-  // name it, in words the question did not already hold.
-  const names = (sentence, reading) => {
-    const said = new Set(wordsOf(sentence));
+  // The same figure as some reading is not that reading: the clause it is in
+  // has to name it, in words the question did not already hold. A true figure
+  // beside it does not vouch for a made-up one.
+  const names = (clause, reading) => {
+    const said = new Set(wordsOf(clause));
     const own = [...new Set(wordsOf(`${reading.path.split('.').slice(-3).join(' ')} ${reading.name || ''}`))].filter((word) => said.has(word));
     return own.length >= 2 && own.some((word) => !inQuestion.has(word));
   };
   for (const sentence of cleaned.split(/[;!?\n]|\.(?=\s|$)/)) {
-    const invented = numbersIn(sentence).find((number) => !asked.includes(number.value) && !readings.some((reading) => tells(number, reading) && names(sentence, reading)));
-    if (invented) return invented;
+    for (const part of sentence.split(/,(?=\s)|\b(?:and|but|while|whereas)\b/)) {
+      // "… are 41% and 22%": a clause with nothing named in it goes on from the one before.
+      const clause = wordsOf(part).some((word) => /^\p{L}{4,}$/u.test(word)) ? part : sentence;
+      const invented = numbersIn(part).find((number) => !asked.includes(number.value) && !readings.some((reading) => tells(number, reading) && names(clause, reading)));
+      if (invented) return invented;
+    }
   }
   return undefined;
 }
