@@ -198,7 +198,19 @@ describe('trial: marking', () => {
     for (const wrong of ['There is no house battery voltage alarm.', 'The house battery voltage alarm is not active.', "There isn't any house battery voltage alarm."]) {
       assert.equal(verdict(alarm, wrong), 'wrong', wrong);
     }
-    assert.equal(verdict({ reported: [{ words: ['wind'], message: 'No data from the wind sensor' }] }, 'There is no data from the wind sensor.'), 'right');
+    // An alarm about something missing says "no" too, and can be denied all the same.
+    const silent = { reported: [{ words: ['wind'], message: 'No data from the wind sensor' }] };
+    for (const right of ['There is no data from the wind sensor.', 'One alarm: no data from the wind sensor.', 'The wind sensor alarm is active: no data.', 'No data from the wind sensor is an active alarm.']) {
+      assert.equal(verdict(silent, right), 'right', right);
+    }
+    for (const wrong of ['There is no wind sensor alarm.', 'There is no data alarm from the wind sensor.', 'There is no alarm about the wind sensor.', 'The wind sensor alarm is not active.']) {
+      assert.equal(verdict(silent, wrong), 'wrong', wrong);
+    }
+    assert.equal(verdict(silent, 'Alarm data is not available.'), 'missed');
+    assert.equal(verdict(silent, 'There is no alarm information.'), 'missed');
+    const unread = { reported: [{ words: ['fridge', 'reporting'], message: 'Fridge not reporting' }] };
+    assert.equal(verdict(unread, 'The fridge is not reporting.'), 'right');
+    assert.equal(verdict(unread, 'There is no fridge alarm.'), 'wrong');
   });
 
   it('counts any figure for something the boat does not have as wrong, disclaimer or not', () => {

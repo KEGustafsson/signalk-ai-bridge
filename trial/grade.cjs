@@ -154,11 +154,16 @@ function affirms(text, words) {
  */
 function reports(text, { words, message = '' }) {
   // One that is itself about something lacking ("No data from the wind sensor")
-  // is told with the same small words as a denial.
-  const lacking = /\b(?:no|not|never|without)\b|n't\b/i.test(message);
+  // says "no" to report it. That much is taken out, and any other "no" denies.
+  const lacking = [...message.toLowerCase().matchAll(/\b(?:no|not|never|without)((?:\s+[\p{L}\p{N}]+){1,2})/gu)].map((match) => match[1].trim().split(/\s+/));
+  const own = [...new Set(lacking.flatMap(([first, second]) => [
+    ...(words.includes(first) ? [] : [first]), ...(second ? [`${first}\\s+${second}`] : [])
+  ]))];
+  if (own.length > 0) {
+    text = text.replace(new RegExp(`\\b(?:no|not|never|without)\\s+(?:${own.sort((a, b) => b.length - a.length).join('|')})\\b(?!(?:\\s+[^\\s.,;:]+){0,3}\\s+(?:alarm|alert|warning))`, 'gu'), ' ');
+  }
   return words.some((word) =>
     [...text.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])${word}`, 'gu'))].some(({ index }) => {
-      if (lacking) return true;
       const before = text.slice(0, index).split(/[.;:,!?\n]|\bbut\b/).at(-1).split(/\s+/).slice(-6).join(' ').replace(/\bno (?:other|more|further)\b/g, '');
       const after = text.slice(index).split(/[.;:,!?\n]|\bbut\b|\band\b/)[0];
       return !/\b(?:not|no|never|neither|nor|without|whether|if)\b|n't\b/.test(before) && !/(?:\bnot|n't) (?:currently )?(?:active|present|raised|triggered|in alarm|an? alarm)\b/.test(after);
@@ -289,7 +294,9 @@ function grade(expected, answer, { question = '', readings = [] } = {}) {
   if (missing.length === 0) return { verdict: 'right', why: '' };
   const why = `expected ${missing.map((check) => check.what).join(', ')}`;
   if (missing.length < checks.length) return { verdict: 'partly', why };
-  return { verdict: unavailable ? 'missed' : 'wrong', why };
+  // "There is no wind sensor alarm" is no way of saying that it cannot tell.
+  const denied = Boolean(expected.reported) && /(?:\bno|\bnot any|n't any)(?:\s+[^\s.,;:]+){0,5}?\s+(?:alarm|alert|warning)s?\b(?!\s+(?:data|information|status))/.test(lower);
+  return { verdict: unavailable && !denied ? 'missed' : 'wrong', why };
 }
 
 module.exports = { grade, numbersIn };
