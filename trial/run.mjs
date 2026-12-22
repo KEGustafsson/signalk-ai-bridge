@@ -45,7 +45,7 @@ const HELP = `Usage: node trial/run.mjs [options]
   --out <folder>      Where the report goes (default trial-results)
   --demo              A made-up boat instead of a server
   --readings <n>      How many readings the made-up boat has (default 142)
-  --allow-http        Send the login token to another computer unencrypted
+  --allow-http        Trust the network: the login and the model address may cross it unencrypted
 The login token, if the server needs one, goes in SIGNALK_TOKEN: a read-only login is enough.
 A history server of its own takes its key in SIGNALK_AI_BRIDGE_HISTORY_API_KEY, as in the plugin.`;
 
@@ -100,6 +100,23 @@ export function historyTarget({ saved = {}, base, override, token = '', key = ''
     `The plugin reads history from ${saved.serverUrl} on the Signal K computer. Say where that is from here with --history-url: ` +
       `${base} if it is the Signal K server itself.`
   );
+}
+
+/**
+ * The model server to ask, which gets the boat's data: the one given, or the
+ * one the plugin is set to. The plugin's answer only counts when nobody on the
+ * way could have altered it, and "localhost" there is not localhost here.
+ */
+export function modelServer({ given, saved, base, allowed = false }) {
+  if (given || !saved || isLoopback(base)) return given || saved;
+  if (isLoopback(saved)) throw new Error(`The plugin's model server is ${saved} on the Signal K computer. Say where that is from here with --ollama.`);
+  if (new URL(base).protocol !== 'https:' && !allowed) {
+    throw new Error(
+      `The plugin's model server is ${saved}, but that was read over plain http, where it can be altered on the way. ` +
+        "The boat's data would go there, so give it with --ollama if it is right."
+    );
+  }
+  return saved;
 }
 
 /** Written beside and moved into place, so stopping halfway leaves the last whole one. */
@@ -190,12 +207,7 @@ async function main() {
     const status = await quietly(getJson(`${base}/plugins/signalk-ai-bridge/ai/status`, token));
     if (status && status.backend && status.backend !== 'ollama') console.log(`The plugin uses ${status.backend}; the trial asks Ollama.`);
     const fromPlugin = status && status.backend === 'ollama' ? status : {};
-    const ollamaUrl = args.ollama || fromPlugin.baseUrl;
-    // "localhost" there is not localhost here, and what answers at a guessed
-    // address would be sent the boat's data.
-    if (!args.ollama && ollamaUrl && isLoopback(ollamaUrl) && !isLoopback(base)) {
-      throw new Error(`The plugin's model server is ${ollamaUrl} on the Signal K computer. Say where that is from here with --ollama.`);
-    }
+    const ollamaUrl = modelServer({ given: args.ollama, saved: fromPlugin.baseUrl, base, allowed: args['allow-http'] });
     const pick = (keys) => Object.fromEntries(keys.filter((key) => fromPlugin[key] !== undefined).map((key) => [key, fromPlugin[key]]));
     const config = {
       ...normalizeAiConfig({
@@ -267,10 +279,11 @@ async function main() {
     const rows = [];
     const folder = await makeRunFolder(args.out);
     const methods = METHODS.filter((name) => !args.only || name === args.only);
+    const chosen = questions.map(({ id, question }) => ({ key: id, question }));
     // Both files are made from the same answers, and say how many those are.
     const save = async (finished) => {
-      await writeWhole(path.join(folder, 'results.json'), JSON.stringify({ finished, answers: rows.length, facts, rows }, null, 2));
-      await writeWhole(path.join(folder, 'report.md'), reportText({ rows, facts, methods, finished }));
+      await writeWhole(path.join(folder, 'results.json'), JSON.stringify({ finished, answers: rows.length, facts, questions: chosen, rows }, null, 2));
+      await writeWhole(path.join(folder, 'report.md'), reportText({ rows, facts, methods, finished, questions: chosen }));
     };
 
     for (const [index, question] of questions.entries()) {

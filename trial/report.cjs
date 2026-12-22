@@ -4,6 +4,7 @@
 const BAR = {
   mostLostOnCovered: 1,
   slowestTypicalSeconds: 60,
+  mostFailed: 0.1,
   mostLeftOut: 0.2
 };
 
@@ -22,13 +23,15 @@ function summarize(rows, method) {
   const count = (list) => Object.fromEntries(VERDICTS.map((verdict) => [verdict, list.filter((row) => row.verdict === verdict).length]));
   const covered = own.filter((row) => row.covered);
   const beyond = own.filter((row) => !row.covered);
+  // How long an answer takes is told by the answers: one that broke down has none.
+  const seconds = own.filter((row) => row.verdict !== 'failed').map((row) => row.seconds);
   return {
     asked: own.length,
     ...count(own),
     covered: { asked: covered.length, ...count(covered) },
     beyond: { asked: beyond.length, ...count(beyond) },
-    medianSeconds: median(own.map((row) => row.seconds)),
-    slowestSeconds: own.length > 0 ? Math.max(...own.map((row) => row.seconds || 0)) : undefined,
+    medianSeconds: median(seconds),
+    slowestSeconds: seconds.length > 0 ? Math.max(...seconds) : undefined,
     mostLeftOut: own.some((row) => row.leftOut !== undefined) ? Math.max(...own.map((row) => row.leftOut || 0)) : undefined,
     largestPrompt: own.length > 0 ? Math.max(...own.map((row) => row.largestPrompt || 0)) : undefined,
     medianLookups: median(own.filter((row) => row.lookups).map((row) => row.lookups.length))
@@ -51,6 +54,7 @@ function judge(today, lookup, everything) {
       ok: lookup.covered.right >= today.covered.right - BAR.mostLostOnCovered
     },
     { text: `Lookups are wrong no more often (${lookup.wrong} against ${fewestWrong})`, ok: lookup.wrong <= fewestWrong },
+    { text: `Lookups break down on at most ${BAR.mostFailed * 100}% of the questions (${lookup.failed} of ${lookup.asked})`, ok: lookup.failed <= lookup.asked * BAR.mostFailed },
     { text: `A typical answer takes at most ${BAR.slowestTypicalSeconds} s (${lookup.medianSeconds} s)`, ok: lookup.medianSeconds <= BAR.slowestTypicalSeconds }
   ];
   const passed = checks.every((check) => check.ok);
@@ -80,9 +84,15 @@ function matchedRows(rows, methods) {
   return rows.filter((row) => methods.every((method) => (answered.get(row.key) || new Set()).has(method)));
 }
 
-function reportText({ rows: all, facts, methods = Object.keys(METHODS), finished = true }) {
+/**
+ * `questions` are all those chosen, as `{ key, question }`: one whose data went
+ * away before it could be asked has no row, but was part of the plan.
+ */
+function reportText({ rows: all, facts, methods = Object.keys(METHODS), finished = true, questions = [] }) {
   const rows = matchedRows(all, methods);
-  const asked = new Set(all.map((row) => row.key)).size;
+  const answered = new Set(all.map((row) => row.key));
+  const unasked = finished ? questions.filter(({ key }) => !answered.has(key)) : [];
+  const asked = answered.size + unasked.length;
   const dropped = asked - new Set(rows.map((row) => row.key)).size;
   const sums = Object.fromEntries(methods.map((method) => [method, summarize(rows, method)]));
   const out = ['# Lookup trial', '', ...facts.map((fact) => `- ${fact}`), ''];
@@ -129,6 +139,7 @@ function reportText({ rows: all, facts, methods = Object.keys(METHODS), finished
         .join(' | ')} |`
     );
   }
+  for (const { question } of unasked) out.push(`| ${cell(question)} | – | ${methods.map(() => 'not asked: its data was gone').join(' | ')} |`);
 
   const looked = all.filter((item) => item.method === 'lookup' && item.lookups);
   if (looked.length > 0) {

@@ -143,7 +143,12 @@ function affirms(text, words) {
   );
 }
 
-const GOES_ON = new Set(['about', 'with', 'reading', 'readings', 'value', 'values', 'currently', 'respectively', 'percent', 'volts', 'amps', 'amperes', 'watts', 'degrees', 'celsius', 'knots', 'litres', 'liters', 'hours', 'metres', 'meters', 'pascals']);
+// Words that bring up nothing new: small words, units, and ways to put a figure.
+const GOES_ON = new Set([
+  ...'a an the is are was were be been has have it its this that these at of in on to by from for as so also not no or both now per all only just still there which'.split(' '),
+  ...'v a ma ah w kw wh kwh k c f m s h min n e l hz rpm pa hpa kpa bar kn kt kts deg rad ppm'.split(' '),
+  'about', 'with', 'reading', 'readings', 'value', 'values', 'currently', 'respectively', 'percent', 'volts', 'amps', 'amperes', 'watts', 'degrees', 'celsius', 'knots', 'litres', 'liters', 'hours', 'metres', 'meters', 'pascals'
+]);
 
 /**
  * A figure in an answer about something the boat does not have: one that is
@@ -161,7 +166,7 @@ function inventedFigure(text, question, readings) {
     const own = [...new Set(wordsOf(`${reading.path.split('.').slice(-3).join(' ')} ${reading.name || ''}`))];
     // "The house battery voltage is 12.94 V and current is -8.3 A": a clause
     // that brings up nothing else goes on about what the sentence began with.
-    const another = wordsOf(clause).some((word) => /^\p{L}{4,}$/u.test(word) && !own.includes(word) && !GOES_ON.has(word));
+    const another = wordsOf(clause).some((word) => /^\p{L}+$/u.test(word) && !own.includes(word) && !GOES_ON.has(word));
     const said = new Set(wordsOf(another ? clause : sentence));
     const named = own.filter((word) => said.has(word));
     return named.length >= 2 && named.some((word) => !inQuestion.has(word));

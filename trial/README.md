@@ -76,8 +76,8 @@ what is done, without a verdict.
 | `--history on` / `off` | History in today's method, whatever the plugin is set to |
 | `--history-url <url>` | The Signal K server to read history from, when the trial asks for it |
 | `--only lookup` | One method alone: `today`, `everything` or `lookup` |
-| `--ollama <url>`, `--model <name>` | Instead of the plugin's own settings |
-| `--allow-http` | Send the login token to another computer unencrypted |
+| `--ollama <url>`, `--model <name>` | Instead of the plugin's own settings. The address is needed when Signal K is on another computer over plain http, or its model server is on that computer |
+| `--allow-http` | Trust the network: send the login token to another computer unencrypted, and take the model server's address from it |
 
 Your own questions are the most telling ones. Each names the paths whose values
 the answer should hold, or says that the boat has no such thing:
@@ -108,15 +108,16 @@ Each answer is marked:
 The marking is automatic and can misread an answer, so read the ones not marked
 right. "Ticked?" says whether today's method had the data at all.
 
-Lookups pass, and are worth building in, when all four hold:
+Lookups pass, and are worth building in, when all five hold:
 
 1. they are right more often than both other ways;
 2. where today's paths hold the data, they lose at most one question;
 3. they are wrong no more often than either;
-4. a typical answer takes at most 60 seconds.
+4. they break down (an error or a time-out) on at most one question in ten;
+5. a typical answer takes at most 60 seconds.
 
 There is no verdict when more than one question in five was not answered every
-way, because something failed or timed out.
+way, because something failed or timed out, or its data went away.
 
 If they do not, and ticking everything beats today's selection, the report says
 so: that is a change you can make in the panel now.

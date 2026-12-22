@@ -185,6 +185,10 @@ describe('trial: marking', () => {
     assert.equal(absent('Not available. The fresh water level and black water level are 41% and 22%.'), 'right');
     // A clause that goes on about the same thing, and a number that can be read two ways.
     assert.equal(absent('Not available. The house battery voltage is 12.94 V and current is -8.3 A.'), 'right');
+    assert.equal(absent('Not available. The house battery voltage is 12.94 V and its current is -8.3 A.'), 'right');
+    // Another device is another subject, however short its name.
+    assert.equal(absent('Not available. The house battery voltage is 12.94 V and bow voltage is 12.94 V.'), 'wrong');
+    assert.equal(absent('Not available. The house battery voltage is 12.94 V and voltage B is 12.94 V.'), 'wrong');
     assert.equal(absent('Not available. propulsion.main.revolutions: 1,872 rpm.'), 'right');
     assert.equal(absent('Not available. propulsion.main.revolutions: 1,972 rpm.'), 'wrong');
   });
@@ -394,6 +398,25 @@ describe('trial: the report', () => {
     assert.match(reportText({ rows: lookups, facts: [] }), /Failed \(error or time-out\) \| 0 \| 0 \| 4 \|/);
   });
 
+  it('counts the questions whose data went away', () => {
+    const rows = [...all('a', 'right'), ...all('b', 'right')];
+    const questions = ['a', 'b', 'c'].map((key) => ({ key, question: `Question ${key}?` }));
+    const text = reportText({ rows, facts: [], questions });
+    assert.match(text, /No verdict: 1 of 3 questions were not answered every way/);
+    assert.match(text, /\| Question c\? \| – \| not asked: its data was gone \|/);
+    assert.doesNotMatch(reportText({ rows, facts: [], questions, finished: false }), /Question c/);
+  });
+
+  it('tells how long answers take from answers, and holds breaking down against lookups by itself', () => {
+    const rows = 'abcdefghij'.split('').flatMap((key) => all(key, 'right')).map((item) => {
+      if (item.method !== 'lookup') return item;
+      return item.key < 'g' ? { ...item, verdict: 'failed', seconds: 1 } : { ...item, seconds: 90 };
+    });
+    const text = reportText({ rows, facts: [] });
+    assert.match(text, /❌ A typical answer takes at most 60 s \(90 s\)/);
+    assert.match(text, /❌ Lookups break down on at most 10% of the questions \(6 of 10\)/);
+  });
+
   it('gives no verdict before the end, or on some of the ways', () => {
     assert.match(reportText({ rows: all('a', 'right'), facts: [], finished: false }), /No verdict: still running, or stopped after 3 answers/);
     assert.doesNotMatch(reportText({ rows: [row('a', 'lookup', 'right')], facts: [], methods: ['lookup'] }), /[Pp]assed/);
@@ -453,6 +476,19 @@ describe('trial: the whole run', () => {
     assert.equal(target('http://localhost:3000', 'https://boat:3443', { override: 'https://boat:3443' }).token, 'login');
     // Not needed for today's method: then there is none, not another server's.
     assert.equal(target('http://localhost:3001', 'http://boat:3000', { wanted: false }), undefined);
+  });
+
+  it("sends the boat's data only to a model server that was given, or could not be altered on the way", async () => {
+    const { modelServer } = await import('./run.mjs');
+    const lan = 'http://gpu:11434';
+    assert.equal(modelServer({ saved: lan, base: 'http://localhost:3000' }), lan);
+    assert.equal(modelServer({ saved: lan, base: 'https://boat:3443' }), lan);
+    assert.throws(() => modelServer({ saved: lan, base: 'http://boat:3000' }), /read over plain http[^]*--ollama/);
+    assert.throws(() => modelServer({ saved: 'https://elsewhere', base: 'http://boat:3000' }), /--ollama/);
+    assert.equal(modelServer({ saved: lan, base: 'http://boat:3000', allowed: true }), lan);
+    assert.equal(modelServer({ given: lan, saved: 'https://elsewhere', base: 'http://boat:3000' }), lan);
+    assert.throws(() => modelServer({ saved: 'http://localhost:11434', base: 'https://boat:3443', allowed: true }), /on the Signal K computer/);
+    assert.equal(modelServer({ base: 'http://boat:3000' }), undefined);
   });
 
   it('refuses what is unsafe or senseless before it starts', async () => {
