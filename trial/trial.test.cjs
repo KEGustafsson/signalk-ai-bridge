@@ -188,7 +188,11 @@ describe('trial: marking', () => {
     assert.equal(absent('Not available. The house battery voltage is 12.94 V and its current is -8.3 A.'), 'right');
     // Another device is another subject, however short its name.
     assert.equal(absent('Not available. The house battery voltage is 12.94 V and bow voltage is 12.94 V.'), 'wrong');
-    assert.equal(absent('Not available. The house battery voltage is 12.94 V and voltage B is 12.94 V.'), 'wrong');
+    for (const name of ['A', 'B', 'C', 'V', 'AC', '2', 'X.']) {
+      assert.equal(absent(`Not available. The house battery voltage is 12.94 V and voltage ${name} is 12.94 V.`), 'wrong', name);
+      assert.equal(absent(`Not available. The house battery voltage is 12.94 V and ${name} voltage is 12.94 V.`), 'wrong', name);
+    }
+    assert.equal(absent('Not available. The house battery voltage is 12.94 V, with a current of -8.3 A.'), 'right');
     assert.equal(absent('Not available. propulsion.main.revolutions: 1,872 rpm.'), 'right');
     assert.equal(absent('Not available. propulsion.main.revolutions: 1,972 rpm.'), 'wrong');
   });

@@ -143,12 +143,29 @@ function affirms(text, words) {
   );
 }
 
-// Words that bring up nothing new: small words, units, and ways to put a figure.
+// Words that bring up nothing new: small words, and ways to put a figure.
 const GOES_ON = new Set([
   ...'a an the is are was were be been has have it its this that these at of in on to by from for as so also not no or both now per all only just still there which'.split(' '),
-  ...'v a ma ah w kw wh kwh k c f m s h min n e l hz rpm pa hpa kpa bar kn kt kts deg rad ppm'.split(' '),
   'about', 'with', 'reading', 'readings', 'value', 'values', 'currently', 'respectively', 'percent', 'volts', 'amps', 'amperes', 'watts', 'degrees', 'celsius', 'knots', 'litres', 'liters', 'hours', 'metres', 'meters', 'pascals'
 ]);
+
+// A unit is one only right after its figure: elsewhere "V" or "A" is a name.
+const FIGURE = /[-+−]?\d[\d.,]*\s*(?:°\s?[CFNSEW]?|%|(?:mA|Ah|A|mV|V|kWh|Wh|kW|W|K|C|F|m3|km|m|nm|s|h|min|N|S|E|W|l|L|Hz|rpm|hPa|kPa|Pa|mbar|bar|kn|kts?|deg|rad|ppm)(?:\/(?:s|h|min))?(?![\p{L}\p{N}]))?/gu;
+
+/** Whether a clause brings up something that is not in the words of a reading. */
+function bringsUpAnother(clause, own) {
+  // Beside a figure with its unit, a bare number is a name too: "battery 2 is 12.9 V".
+  const numbers = [];
+  let measured = false;
+  const rest = clause.replace(FIGURE, (figure) => {
+    if (/^\D?[\d.,]+\s*$/.test(figure)) numbers.push(figure.trim());
+    else measured = true;
+    return ' ';
+  });
+  if (measured && numbers.some((number) => !own.includes(number))) return true;
+  const letters = [...rest.matchAll(/(?<![\p{L}\p{N}.])\p{Lu}(?![\p{L}\p{N}.])/gu)].map(([letter]) => letter.toLowerCase());
+  return letters.some((letter) => !own.includes(letter)) || wordsOf(rest).some((word) => /^\p{L}+$/u.test(word) && !own.includes(word) && !GOES_ON.has(word));
+}
 
 /**
  * A figure in an answer about something the boat does not have: one that is
@@ -166,8 +183,7 @@ function inventedFigure(text, question, readings) {
     const own = [...new Set(wordsOf(`${reading.path.split('.').slice(-3).join(' ')} ${reading.name || ''}`))];
     // "The house battery voltage is 12.94 V and current is -8.3 A": a clause
     // that brings up nothing else goes on about what the sentence began with.
-    const another = wordsOf(clause).some((word) => /^\p{L}+$/u.test(word) && !own.includes(word) && !GOES_ON.has(word));
-    const said = new Set(wordsOf(another ? clause : sentence));
+    const said = new Set(wordsOf(bringsUpAnother(clause, own) ? clause : sentence));
     const named = own.filter((word) => said.has(word));
     return named.length >= 2 && named.some((word) => !inQuestion.has(word));
   };
