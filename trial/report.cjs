@@ -69,7 +69,11 @@ function judge(today, lookup, everything) {
   return { checks, passed, advice };
 }
 
-const cell = (text) => String(text ?? '').replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ');
+/**
+ * Text from the model or the boat, on one line and as it was written: a
+ * picture or a link in an answer must not become one in the report.
+ */
+const plain = (text) => String(text ?? '').replace(/\s*\n\s*/g, ' ').replace(/[\\`*_[\]<>!|~&]/g, '\\$&');
 
 /**
  * The rows of questions that can be set side by side: every method was asked,
@@ -97,7 +101,7 @@ function reportText({ rows: all, facts, methods = Object.keys(METHODS), finished
   const asked = answered.size + unasked.length;
   const dropped = asked - new Set(rows.map((row) => row.key)).size;
   const sums = Object.fromEntries(methods.map((method) => [method, summarize(rows, method)]));
-  const out = ['# Lookup trial', '', ...facts.map((fact) => `- ${fact}`), ''];
+  const out = ['# Lookup trial', '', ...facts.map((fact) => `- ${plain(fact)}`), ''];
 
   if (!finished) {
     out.push(`**No verdict: still running, or stopped after ${all.length} answers.**`, '');
@@ -133,15 +137,15 @@ function reportText({ rows: all, facts, methods = Object.keys(METHODS), finished
     const of = (method) => all.find((item) => item.key === key && item.method === method);
     const any = all.find((item) => item.key === key);
     out.push(
-      `| ${cell(any.question)} | ${any.covered ? 'yes' : 'no'} | ${methods
+      `| ${plain(any.question)} | ${any.covered ? 'yes' : 'no'} | ${methods
         .map((method) => {
           const item = of(method);
-          return item ? `**${item.verdict}**${item.why ? ` (${cell(item.why)})` : ''}, ${item.seconds ?? '–'} s: ${cell(item.answer).slice(0, 400)}` : '–';
+          return item ? `**${item.verdict}**${item.why ? ` (${plain(item.why)})` : ''}, ${item.seconds ?? '–'} s: ${plain(String(item.answer ?? '').slice(0, 400))}` : '–';
         })
         .join(' | ')} |`
     );
   }
-  for (const { question } of unasked) out.push(`| ${cell(question)} | – | ${methods.map(() => 'not asked: its data was gone').join(' | ')} |`);
+  for (const { question } of unasked) out.push(`| ${plain(question)} | – | ${methods.map(() => 'not asked: its data was gone').join(' | ')} |`);
 
   const looked = all.filter((item) => item.method === 'lookup' && item.lookups);
   if (looked.length > 0) {

@@ -151,9 +151,8 @@ async function makeRunFolder(out) {
   }
 }
 
-async function getJson(url, token, redirect = 'follow') {
+async function getJson(url, token) {
   const response = await fetch(url, {
-    redirect,
     headers: { accept: 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
     signal: AbortSignal.timeout(15000)
   });
@@ -210,14 +209,13 @@ async function main() {
         throw new Error(
           error.status === 401 || error.status === 403
             ? 'The Signal K server wants a login: put a token in SIGNALK_TOKEN (see trial/README.md).'
-            : `Could not read the vessel from ${base}: ${error.message}.`
+            : `Could not read the vessel from ${base}: ${/redirect/.test(error.cause?.message) ? 'it sends to another address, so give that one with --signalk' : error.message}.`
         );
       });
     const firstTree = await readTree();
 
     // The plugin's own settings, so "today" is today's setup and not a guess.
-    // It says where the boat's data goes, so it has to come from the server asked.
-    const status = await quietly(getJson(`${base}/plugins/signalk-ai-bridge/ai/status`, token, 'error'));
+    const status = await quietly(getJson(`${base}/plugins/signalk-ai-bridge/ai/status`, token));
     if (status && status.backend && status.backend !== 'ollama') console.log(`The plugin uses ${status.backend}; the trial asks Ollama.`);
     const fromPlugin = status && status.backend === 'ollama' ? status : {};
     const ollamaUrl = modelServer({ given: args.ollama, saved: fromPlugin.baseUrl, base, allowed: args['allow-http'] });
@@ -225,7 +223,7 @@ async function main() {
     const config = {
       ...normalizeAiConfig({
         ...pick(['maxTokens', 'numCtx', 'numGpu', 'numBatch', 'numThread', 'keepAlive']),
-        baseUrl: ollamaUrl, model: args.model || fromPlugin.model, requestTimeoutMs: 300000
+        backend: 'ollama', baseUrl: ollamaUrl, model: args.model || fromPlugin.model, requestTimeoutMs: 300000
       }),
       enabled: true
     };
@@ -334,6 +332,10 @@ async function main() {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  // Every address asked is one that was given or checked, so none may send on
+  // to another, the plugin's own code included.
+  const direct = globalThis.fetch;
+  globalThis.fetch = (url, init) => direct(url, { redirect: 'error', ...init });
   main().catch((error) => {
     console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;

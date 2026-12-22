@@ -153,14 +153,12 @@ function affirms(text, words) {
  * "there is no bilge alarm" and "the bilge alarm is not active" hold them too.
  */
 function reports(text, { words, message = '' }) {
-  // One that is itself about something lacking ("No data from the wind sensor")
-  // says "no" to report it. That much is taken out, and any other "no" denies.
-  const lacking = [...message.toLowerCase().matchAll(/\b(?:no|not|never|without)((?:\s+[\p{L}\p{N}]+){1,2})/gu)].map((match) => match[1].trim().split(/\s+/));
-  const own = [...new Set(lacking.flatMap(([first, second]) => [
-    ...(words.includes(first) ? [] : [first]), ...(second ? [`${first}\\s+${second}`] : [])
-  ]))];
-  if (own.length > 0) {
-    text = text.replace(new RegExp(`\\b(?:no|not|never|without)\\s+(?:${own.sort((a, b) => b.length - a.length).join('|')})\\b(?!(?:\\s+[^\\s.,;:]+){0,3}\\s+(?:alarm|alert|warning))`, 'gu'), ' ');
+  // One that is itself about something lacking ("No wind data", "Fan not
+  // running") says "no" to report it. That "no" is taken out, unless it is an
+  // alarm that is said not to be there; any other one denies.
+  const lacking = [...message.toLowerCase().matchAll(/\b(?:no|not|never|without)\s+([\p{L}\p{N}]+)/gu)].map((match) => match[1]);
+  if (lacking.length > 0) {
+    text = text.replace(new RegExp(`(?:\\b(?:no|not|never|without)|n't)(?=\\s+(?:${lacking.join('|')})\\b(?!(?:\\s+[^\\s.,;:]+){0,3}\\s+(?:alarm|alert|warning|finding)))`, 'gu'), ' ');
   }
   return words.some((word) =>
     [...text.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])${word}`, 'gu'))].some(({ index }) => {

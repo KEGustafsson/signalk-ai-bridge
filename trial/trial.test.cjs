@@ -211,6 +211,15 @@ describe('trial: marking', () => {
     const unread = { reported: [{ words: ['fridge', 'reporting'], message: 'Fridge not reporting' }] };
     assert.equal(verdict(unread, 'The fridge is not reporting.'), 'right');
     assert.equal(verdict(unread, 'There is no fridge alarm.'), 'wrong');
+    // Also where the word that tells it is in what is missing.
+    const wind = { reported: [{ words: ['wind'], message: 'No wind data' }] };
+    assert.equal(verdict(wind, 'No wind data.'), 'right');
+    assert.equal(verdict(wind, 'There is no wind alarm.'), 'wrong');
+    assert.equal(verdict(wind, 'There is no wind data alarm.'), 'wrong');
+    const fan = { reported: [{ words: ['running'], message: 'Fan not running' }] };
+    assert.equal(verdict(fan, 'The fan is not running.'), 'right');
+    assert.equal(verdict(fan, "The fan isn't running."), 'right');
+    assert.equal(verdict(fan, 'There is no finding about the fan running.'), 'wrong');
   });
 
   it('counts any figure for something the boat does not have as wrong, disclaimer or not', () => {
@@ -477,6 +486,13 @@ describe('trial: the report', () => {
     assert.match(text, /❌ Lookups break down on at most 10% of the questions \(6 of 10\)/);
   });
 
+  it('shows an answer as it was written, not as a link or a picture', () => {
+    const rows = all('a', 'right').map((item) => ({ ...item, answer: '![x](http://elsewhere/p.png) <img src=y> | **12.9** V' }));
+    const text = reportText({ rows, facts: ['Model: a_b_c'] });
+    assert.ok(text.includes('\\!\\[x\\](http://elsewhere/p.png) \\<img src=y\\> \\| \\*\\*12.9\\*\\* V'), text);
+    assert.match(text, /Model: a\\_b\\_c/);
+  });
+
   it('gives no verdict before the end, or on some of the ways', () => {
     assert.match(reportText({ rows: all('a', 'right'), facts: [], finished: false }), /No verdict: still running, or stopped after 3 answers/);
     assert.doesNotMatch(reportText({ rows: [row('a', 'lookup', 'right')], facts: [], methods: ['lookup'] }), /[Pp]assed/);
@@ -506,7 +522,10 @@ describe('trial: the whole run', () => {
 
   it('asks every way and writes a report', async () => {
     const url = `http://127.0.0.1:${ollama.address().port}`;
-    const { stdout } = await promisify(execFile)(process.execPath, [path.join(__dirname, 'run.mjs'), '--demo', '--readings', '600', '--ollama', url, '--count', '6', '--out', folder]);
+    const { stdout } = await promisify(execFile)(process.execPath, [path.join(__dirname, 'run.mjs'), '--demo', '--readings', '600', '--ollama', url, '--count', '6', '--out', folder], {
+      // The trial asks Ollama, whatever the plugin's environment says.
+      env: { ...process.env, SIGNALK_AI_BRIDGE_BACKEND: 'tensorrt-llm' }
+    });
     assert.match(stdout, /Not passed/);
     const [run] = fs.readdirSync(folder);
     const report = fs.readFileSync(path.join(folder, run, 'report.md'), 'utf8');
@@ -569,6 +588,12 @@ describe('trial: the whole run', () => {
         env: { ...process.env, AI_MODEL_URL: 'http://127.0.0.1:1' }
       }).catch((error) => error);
       assert.match(stderr, /not ready at http:\/\/127\.0\.0\.1:1/);
+      // Nor the boat's data itself.
+      const moved = http.createServer((req, res) => res.writeHead(302, { location: `http://127.0.0.1:${boat.address().port}${req.url}` }).end());
+      await new Promise((resolve) => moved.listen(0, '127.0.0.1', resolve));
+      const refused = await promisify(execFile)(process.execPath, [path.join(__dirname, 'run.mjs'), '--signalk', `http://127.0.0.1:${moved.address().port}`, '--out', folder]).catch((error) => error);
+      await new Promise((resolve) => moved.close(resolve));
+      assert.match(refused.stderr, /sends to another address/);
     } finally {
       await new Promise((resolve) => boat.close(resolve));
     }
