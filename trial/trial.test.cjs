@@ -222,7 +222,7 @@ describe('trial: marking', () => {
       assert.equal(verdict(silent, `There is no "${message}" alarm.`), 'unclear', message);
     }
     const data = { reported: [{ words: ['wind'], message: 'No wind data' }] };
-    for (const right of ['No wind data', 'One alarm: No wind data.', 'Alarms:\n- **No wind data** (warn)', 'Active: "No wind data", since noon.']) assert.equal(verdict(data, right), 'right', right);
+    for (const right of ['No wind data', 'One alarm: No wind data.', 'Alarms:\n- **No wind data** (warn)', 'Active: "No wind data", since noon.', 'Active alarms\nNo wind data', 'No wind data\nSince noon', 'Active alarms\n  No wind data  \nThat is all']) assert.equal(verdict(data, right), 'right', right);
     for (const unclear of ['There is no wind data alarm.', 'No wind data alarm.', 'There is no wind data.', 'There is no "No wind data" alarm.']) assert.equal(verdict(data, unclear), 'unclear', unclear);
     // One that is unclear leaves the whole answer so.
     const two = { reported: [...pump.reported, { words: ['thruster'], message: 'Bow thruster battery is low' }] };

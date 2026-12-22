@@ -165,7 +165,7 @@ function toldOf(text, { words, message = '' }) {
   const names = words.length > 0 && new RegExp(`(?<![\\p{L}\\p{N}])(?:${words.join('|')})(?:e?s)?(?![\\p{L}\\p{N}])`, 'u').test(text);
   if (!names) return 'no';
   const title = message.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
-  const rest = title.length > 0 ? text.replace(new RegExp(`(?<=(?:^|[^\\p{L}\\p{N}\\s])\\s*)${title.join('[^\\p{L}\\p{N}]+')}(?=\\s*(?:$|[^\\p{L}\\p{N}\\s]))`, 'gu'), ' ') : text;
+  const rest = title.length > 0 ? text.replace(new RegExp(`(?<=(?:^|[^\\p{L}\\p{N}\\s])[^\\S\\n]*)${title.join('[^\\p{L}\\p{N}]+')}(?=[^\\S\\n]*(?:$|[^\\p{L}\\p{N}\\s]))`, 'gmu'), ' ') : text;
   return DENIAL.test(rest) ? 'unclear' : 'yes';
 }
 
