@@ -150,6 +150,9 @@ describe('trial: marking', () => {
     assert.equal(absent('That is not available.'), 'right');
     // The question's own number, and a real reading named as the closest.
     assert.equal(absent('Tank 2 salinity is not available. The fresh water level is 41%.'), 'right');
+    assert.equal(absent('Not available. The closest: propulsion.main.oilPressure: 3.42 bar.'), 'right');
+    // The same figure as a reading aboard, but not said to be that reading.
+    assert.equal(absent('The salinity is not available; it is about 41.'), 'wrong');
   });
 
   it('holds a number to the unit it is given in', () => {
@@ -172,6 +175,10 @@ describe('trial: marking', () => {
     assert.equal(verdict(west, '60.1052° N, 24.9384° W'), 'right');
     assert.equal(verdict(west, '60.1052, 24.9384'), 'partly');
     assert.equal(verdict(west, '60.1052° N, 24.9384° E'), 'partly');
+    const greenwich = { numbers: [{ label: 'longitude', coordinate: 'longitude', value: -0.0001 }] };
+    assert.equal(verdict(greenwich, '0.00° E'), 'wrong');
+    assert.equal(verdict(greenwich, '0.00° W'), 'right');
+    assert.equal(verdict(greenwich, '0.0001'), 'wrong');
   });
 
   it('reads "1,234" as either it can be', () => {
@@ -284,6 +291,17 @@ describe('trial: the lookup loop', () => {
     assert.equal(figure.sent.length, 1);
   });
 
+  it('counts what the model says against the room, sent back or not', async () => {
+    // Longer than the room there is: the next round can only be the answer.
+    const client = player([{ content: 'x'.repeat(20000) }, call('search_paths', { words: 'battery' })]);
+    await ask(client);
+    assert.equal(client.sent.length, 2);
+    assert.equal(client.sent[1].tools, undefined);
+    const talker = player([{ ...call('search_paths', { words: 'battery' }), content: 'x'.repeat(20000) }]);
+    await ask(talker);
+    assert.equal(talker.sent.length, 2);
+  });
+
   it('keeps what it looked up inside the context window', async () => {
     const wide = { tool_calls: ['electrical', 'environment', 'navigation', 'sensors'].map((group) => ({ function: { name: 'read_values', arguments: { paths: [group] } } })) };
     const client = player([wide, { ...wide, tool_calls: wide.tool_calls.map((item) => ({ function: { ...item.function, arguments: { paths: [`${item.function.arguments.paths[0]}.*`] } } })) }]);
@@ -363,6 +381,20 @@ describe('trial: the whole run', () => {
       assert.equal(fs.statSync(path.join(folder, run)).mode & 0o077, 0);
       assert.equal(fs.statSync(path.join(folder, run, 'report.md')).mode & 0o077, 0);
     }
+  });
+
+  it('reads the history the plugin reads, and gives each server only its own key', async () => {
+    const { historyTarget } = await import('./run.mjs');
+    const target = (serverUrl, base, more = {}) => historyTarget({ saved: { serverUrl, provider: 'influx' }, base, token: 'login', key: 'key', wanted: true, ...more });
+    assert.deepEqual(target('http://localhost:3000', 'http://boat:3000'), { baseUrl: 'http://boat:3000', token: 'login', provider: 'influx' });
+    assert.deepEqual(target('http://localhost:3000', 'http://localhost:3000'), { baseUrl: 'http://localhost:3000', token: 'login', provider: 'influx' });
+    assert.deepEqual(target('http://localhost:3001', 'http://localhost:3000'), { baseUrl: 'http://localhost:3001', token: 'key', provider: 'influx' });
+    assert.deepEqual(target('http://nas:3000', 'http://boat:3000'), { baseUrl: 'http://nas:3000', token: 'key', provider: 'influx' });
+    // Another port on the boat's computer cannot be told from its https port.
+    assert.throws(() => target('http://localhost:3001', 'http://boat:3000'), /--history-url/);
+    assert.equal(target('http://localhost:3001', 'http://boat:3000', { override: 'http://boat:3001' }).token, 'key');
+    assert.equal(target('http://localhost:3000', 'https://boat:3443', { override: 'https://boat:3443' }).token, 'login');
+    assert.equal(target('http://localhost:3000', 'https://boat:3443', { wanted: false }).baseUrl, 'https://boat:3443');
   });
 
   it('refuses what is unsafe or senseless before it starts', async () => {

@@ -70,6 +70,7 @@ what is done, without a verdict.
 | `--count 30` | How many questions, 20 by default |
 | `--paths a,b` | Ticked paths to use for today's method instead of the saved ones |
 | `--history on` / `off` | History in today's method, whatever the plugin is set to |
+| `--history-url <url>` | The Signal K server to read history from, when the trial asks for it |
 | `--only lookup` | One method alone: `today`, `everything` or `lookup` |
 | `--ollama <url>`, `--model <name>` | Instead of the plugin's own settings |
 | `--allow-http` | Send the login token to another computer unencrypted |

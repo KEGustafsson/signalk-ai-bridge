@@ -37,6 +37,8 @@ const HELP = `Usage: node trial/run.mjs [options]
   --model <name>      Model (default: the plugin's own setting, or gemma4)
   --paths <a,b,…>     Ticked paths for today's method (default: the plugin's saved selection)
   --questions <file>  Your own questions, asked first: [{ "question": "…", "paths": ["…"] }]
+  --history-url <url> Signal K server to read history from, when the plugin's setting does not
+                      say so from here
   --count <n>         How many questions (default 20)
   --only <method>     today, everything or lookup
   --history <on|off>  History in today's method (default: the plugin's own setting)
@@ -65,6 +67,34 @@ function requireSafe(url, secret, allowed) {
   throw new Error(
     `${new URL(url).origin} is another computer over plain http, where anyone on the network could read the login. ` +
       'Use its https address, or --allow-http on a network you trust.'
+  );
+}
+
+/**
+ * The history server the plugin is set to read, as reached from here:
+ * `{ baseUrl, token, provider }`. Its own server gets the login; any other gets
+ * the history key.
+ *
+ * Its status says "localhost" both for its own server and for another one on
+ * that computer. From elsewhere, only the port tells them apart, so when it
+ * differs the address has to be given.
+ */
+export function historyTarget({ saved = {}, base, override, token = '', key = '', wanted = false }) {
+  const provider = saved.provider || '';
+  const at = (url) => {
+    const own = new URL(url).origin === new URL(base).origin;
+    return { baseUrl: url.replace(/\/+$/, ''), token: own ? token : key, provider };
+  };
+  if (override) return at(override);
+  if (!/^https?:/.test(saved.serverUrl || '')) return at(base);
+  const port = (url) => new URL(url).port || (new URL(url).protocol === 'https:' ? '443' : '80');
+  if (!isLoopback(saved.serverUrl)) return at(saved.serverUrl);
+  if (port(saved.serverUrl) === port(base)) return at(base);
+  if (isLoopback(base)) return at(saved.serverUrl);
+  if (!wanted) return at(base);
+  throw new Error(
+    `The plugin reads history from ${saved.serverUrl} on the Signal K computer. Say where that is from here with --history-url: ` +
+      `${base} if it is the Signal K server itself.`
   );
 }
 
@@ -127,7 +157,7 @@ async function main() {
   const { values: args } = parseArgs({
     options: {
       signalk: { type: 'string' }, ollama: { type: 'string' }, model: { type: 'string' }, paths: { type: 'string' },
-      questions: { type: 'string' }, count: { type: 'string', default: '20' }, only: { type: 'string' }, history: { type: 'string' },
+      questions: { type: 'string' }, count: { type: 'string', default: '20' }, only: { type: 'string' }, history: { type: 'string' }, 'history-url': { type: 'string' },
       out: { type: 'string', default: 'trial-results' }, demo: { type: 'boolean' }, 'allow-http': { type: 'boolean' }, readings: { type: 'string' }, help: { type: 'boolean' }
     }
   });
@@ -172,16 +202,11 @@ async function main() {
     };
     const selection = normalizeAiDataPaths({ aiDataPaths: args.paths ? args.paths.split(',') : status && status.aiDataPaths });
 
-    // The history the plugin is set to read. Its status says "localhost" for
-    // its own server, which is `base` from here.
     const saved = (status && status.history) || {};
-    const savedServer = /^https?:/.test(saved.serverUrl || '') ? saved.serverUrl.replace(/\/+$/, '') : base;
-    const ownHistory = isLoopback(savedServer) ? !isLoopback(base) || new URL(savedServer).port === new URL(base).port : new URL(savedServer).origin === new URL(base).origin;
-    const history = {
-      baseUrl: ownHistory ? base : savedServer,
-      token: ownHistory ? token : process.env.SIGNALK_AI_BRIDGE_HISTORY_API_KEY || '',
-      provider: saved.provider || ''
-    };
+    const useHistory = args.history ? args.history === 'on' : saved.enabled === true;
+    const history = historyTarget({
+      saved, base, override: args['history-url'], token, key: process.env.SIGNALK_AI_BRIDGE_HISTORY_API_KEY, wanted: useHistory
+    });
     requireSafe(history.baseUrl, history.token, args['allow-http']);
     const recent = new URLSearchParams({
       paths: 'navigation.speedOverGround', from: new Date(Date.now() - 600000).toISOString(), to: new Date().toISOString(), resolution: '60',
@@ -189,7 +214,7 @@ async function main() {
     });
     const recorded = Boolean(await quietly(getJson(`${history.baseUrl}/signalk/v2/api/history/values?${recent}`, history.token)));
     const historyConfig = normalizeHistoryConfig({
-      historyEnabled: args.history ? args.history === 'on' : saved.enabled === true,
+      historyEnabled: useHistory,
       historyServerUrl: history.baseUrl, historyApiKey: history.token, historyProvider: history.provider,
       ...(saved.durationSeconds ? { historyDuration: `PT${Math.round(saved.durationSeconds)}S` } : {}),
       ...(saved.resolutionSeconds ? { historyResolution: `PT${Math.round(saved.resolutionSeconds)}S` } : {}),

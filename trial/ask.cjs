@@ -135,7 +135,9 @@ async function askWithLookups({ source, lookups, config, client, model, disableT
       // An answer with nothing looked up and no figure in it: once, it is
       // sent back, as a small model sometimes says what it could look up.
       nudged = true;
-      messages.push({ role: 'assistant', content: message.content || '' }, { role: 'user', content: 'Look it up with the tools now, then answer.' });
+      const asked = 'Look it up with the tools now, then answer.';
+      messages.push({ role: 'assistant', content: message.content || '' }, { role: 'user', content: asked });
+      room -= (message.content || '').length + asked.length;
       continue;
     }
     if (calls.length === 0) {

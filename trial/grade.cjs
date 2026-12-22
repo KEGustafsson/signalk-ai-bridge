@@ -1,5 +1,7 @@
 'use strict';
 
+const { wordsOf } = require('./vessel.cjs');
+
 /**
  * Marks an answer against what the boat's data says.
  *
@@ -115,6 +117,9 @@ function tells(number, item) {
     if (number.decimals < 2) return false;
     if (number.side && (item.coordinate === 'latitude') !== 'NS'.includes(number.side)) return false;
     const signed = number.side ? Math.abs(number.value) * ('SW'.includes(number.side) ? -1 : 1) : number.value;
+    // The side first: near zero, rounding alone would let the other one pass.
+    if (item.value !== 0 && number.side && 'SW'.includes(number.side) !== item.value < 0) return false;
+    if (item.value * signed < 0) return false;
     return near(signed, item.value, number.decimals);
   }
   return waysToSay(item).filter((way) => Number.isFinite(way.value) && sameUnit(way, number.unit)).some((way) =>
@@ -142,7 +147,19 @@ function affirms(text, words) {
 function inventedFigure(text, question, readings) {
   const cleaned = text.replace(/[a-z]+ \(\d+\)/gi, '').replace(/^\s*\d+[.)]\s/gm, '');
   const asked = numbersIn(question).map((number) => number.value);
-  return numbersIn(cleaned).find((number) => !asked.includes(number.value) && !readings.some((reading) => tells(number, reading)));
+  const inQuestion = new Set(wordsOf(question));
+  // The same figure as some reading is not that reading: the sentence has to
+  // name it, in words the question did not already hold.
+  const names = (sentence, reading) => {
+    const said = new Set(wordsOf(sentence));
+    const own = [...new Set(wordsOf(`${reading.path.split('.').slice(-3).join(' ')} ${reading.name || ''}`))].filter((word) => said.has(word));
+    return own.length >= 2 && own.some((word) => !inQuestion.has(word));
+  };
+  for (const sentence of cleaned.split(/[;!?\n]|\.(?=\s|$)/)) {
+    const invented = numbersIn(sentence).find((number) => !asked.includes(number.value) && !readings.some((reading) => tells(number, reading) && names(sentence, reading)));
+    if (invented) return invented;
+  }
+  return undefined;
 }
 
 function grade(expected, answer, { question = '', readings = [] } = {}) {
