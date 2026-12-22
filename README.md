@@ -29,6 +29,7 @@ decision-maker or a replacement for the alarms already on the boat.
 ## What you can do
 
 - ask about the vessel in plain language, with the Signal K paths you choose
+- or let the model find the readings each question needs by itself
 - include recent history from the Signal K History API, for trend questions
 - watch the answer stream in, and see exactly what was sent to the model
 - see whether the model runs on the GPU, and how fast it generates
@@ -42,6 +43,10 @@ decision-maker or a replacement for the alarms already on the boat.
 3. Open the plugin's web app, press **Browse available paths** and save the paths
    the model should see.
 4. Write a question and press **Ask AI**.
+
+Instead of step 3, you can switch on **Let the model look up readings** under
+**Answers** in the settings: see
+[Lookups](https://github.com/KEGustafsson/signalk-ai-bridge/blob/main/docs/how-it-works.md#lookups).
 
 ## Running the model with Docker Compose
 
@@ -98,7 +103,8 @@ OLLAMA_BIND=127.0.0.1 docker compose -f docker-compose.xavier.yml up -d      # t
 - **GPU Acceleration**: whether the model is fully on the GPU, and the board's
   power mode, clocks and temperature when Signal K runs on a Jetson.
 - **AI Response** and **Ask AI History**: the answer, earlier questions, and the
-  exact request sent for each.
+  exact request sent for each. With lookups on, **What was looked up** under the
+  answer shows each lookup and what it found.
 
 On a server with security enabled, saving selections needs a login with write
 access.
@@ -124,6 +130,7 @@ while the plugin is off.
 | Keep the model loaded for (`keepAlive`) | `30m` | `-1` never unloads |
 | Load the model when the plugin starts (`warmupOnStart`) | on | No cold load on the first question |
 | ***Answers*** (`answers`) – safe to leave | | |
+| Let the model look up readings (`lookups`) | off | Finds what a question needs in all of the boat's data; the ticked paths are then not sent |
 | Instructions to the model (`systemPrompt`) | tuned default | Add to it rather than replace it |
 | Creativity (`temperature`) | 0.2 | |
 | Word choice (`topP`) | 0.95 | |
@@ -145,7 +152,7 @@ while the plugin is off.
 | Batch size (`numBatch`) | 512 | Lower first after an out-of-memory error; 256 on a Xavier NX |
 | CPU threads (`numThread`) | 0 | 0 lets the runtime choose |
 
-The paths sent to the model are chosen in the panel, not here. Every setting,
+The paths sent to the model when lookups are off are chosen in the panel, not here. Every setting,
 the environment variables that can stand in for them, and a note on upgrading
 from flat settings are in
 [docs/settings.md](https://github.com/KEGustafsson/signalk-ai-bridge/blob/main/docs/settings.md).

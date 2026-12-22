@@ -1,0 +1,250 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { afterEach, describe, it } = require('node:test');
+const createPlugin = require('../index.cjs');
+const { DEFAULT_SYSTEM_PROMPT } = require('../lib/ai-service.cjs');
+const { startingPoint } = require('../lib/lookup-chat.cjs');
+const { createLookups } = require('../lib/lookups.cjs');
+const { alarmsOf, leavesOf, selfTree } = require('../lib/vessel-readings.cjs');
+
+const at = () => new Date().toISOString();
+const leaf = (value, units, more = {}) => ({ value, timestamp: at(), $source: 'n2k.1', ...(units ? { meta: { units } } : {}), ...more });
+
+/** A small boat, as the server's data model holds it. */
+function boat() {
+  return {
+    uuid: 'urn:mrn:signalk:uuid:1',
+    name: 'Testing',
+    navigation: { speedOverGround: leaf(3.2, 'm/s'), position: leaf({ latitude: 60.1052, longitude: 24.9384 }) },
+    electrical: { batteries: { house: { voltage: leaf(12.94, 'V'), current: leaf(-8.3, 'A') } } },
+    tanks: { fuel: { main: { currentLevel: leaf(0.41, 'ratio') } } },
+    galley: { oven: { temperature: leaf(453.15, 'K') } },
+    notifications: {
+      bilge: leaf({ state: 'alarm', message: 'Bilge water high', method: ['visual'] }),
+      depth: leaf({ state: 'normal', message: '' })
+    }
+  };
+}
+
+const read = (tree, path) => path.split('.').reduce((node, key) => (node && typeof node === 'object' ? node[key] : undefined), tree);
+const hostOf = (tree) => ({ selfId: tree.uuid, getSelfPath: (path) => read(tree, path), signalk: { self: tree }, config: { settings: { port: 3999 } } });
+const call = (name, args = {}) => ({ tool_calls: [{ function: { name, arguments: args } }] });
+
+const GEMMA = { name: 'gemma4:e2b-it-qat', details: { family: 'gemma4' }, capabilities: ['completion', 'tools', 'thinking'] };
+
+/** An Ollama that gives the replies in turn, streamed when asked to; an Error is thrown. */
+function model(replies, models = [GEMMA]) {
+  const sent = [];
+  return {
+    sent,
+    models,
+    chat: async (request) => {
+      sent.push(structuredClone(request));
+      const reply = replies[Math.min(sent.length, replies.length) - 1];
+      if (reply instanceof Error) throw reply;
+      const done = { model: request.model, created_at: at(), prompt_eval_count: 100, eval_count: 10, eval_duration: 1e9 };
+      if (!request.stream) return { ...done, message: { role: 'assistant', content: '', ...reply } };
+      return (async function* stream() {
+        for (const word of (reply.content || '').split(/(?<= )/).filter(Boolean)) yield { message: { role: 'assistant', content: word } };
+        yield { ...done, message: { role: 'assistant', content: '', ...(reply.tool_calls ? { tool_calls: reply.tool_calls } : {}) } };
+      })();
+    }
+  };
+}
+
+const started = [];
+afterEach(() => started.splice(0).forEach((plugin) => plugin.stop()));
+
+/** The plugin, started with lookups on, and its routes. */
+function plugin(ollamaClient, { options = {}, answers = {}, tree = boat(), fetchImpl = async () => new Response('', { status: 404 }) } = {}) {
+  const made = createPlugin(hostOf(tree), {
+    ollamaClient,
+    fetchImpl: async (url, init) =>
+      String(url).endsWith('/api/tags') ? new Response(JSON.stringify({ models: ollamaClient.models })) : fetchImpl(url, init)
+  });
+  const routes = {};
+  made.registerWithRouter({ get: (path, handler) => (routes[path] = handler), post: (path, handler) => (routes[path] = handler) });
+  made.start({ ...options, aiModel: { warmupOnStart: false, ...options.aiModel }, answers: { lookups: true, ...answers } });
+  started.push(made);
+  return async (path, body, headers = {}) => {
+    const lines = [];
+    const res = {
+      statusCode: 200, writableEnded: false,
+      on() {}, off() {}, setHeader() {},
+      status(code) { this.statusCode = code; return this; },
+      json(value) { this.body = value; },
+      write(line) { lines.push(JSON.parse(line)); },
+      end() { this.writableEnded = true; }
+    };
+    await routes[path]({ body, headers }, res);
+    return { status: res.statusCode, body: res.body, lines };
+  };
+}
+const ask = (request, prompt) => request('/bridge/execute', { toolId: 'ask-vessel-ai', prompt }).then(({ body }) => body);
+
+describe('lookups in the plugin', () => {
+  it('answers from a reading nobody ticked, and shows what was looked up', async () => {
+    const client = model([call('read_values', { paths: ['tanks.fuel'] }), { content: 'The fuel tank is at 41%.' }]);
+    const result = await ask(plugin(client), 'Do we have enough diesel?');
+    assert.equal(result.response.answer, 'The fuel tank is at 41%.');
+    assert.deepEqual(result.lookups.map(({ name, about, automatic }) => [name, about, automatic]), [
+      ['search_paths', 'Do we have enough diesel?', true],
+      ['read_values', 'tanks.fuel', undefined]
+    ]);
+    assert.match(result.lookups[1].result, /tanks\.fuel\.main\.currentLevel: 41%/);
+    assert.equal(result.lookupsNotUsed, undefined);
+    // What was sent is shown whole: the request to look, and what came back.
+    assert.deepEqual(result.requestMessages.map(({ role }) => role), ['system', 'user', 'assistant', 'tool']);
+    assert.match(result.requestMessages[2].content, /looks up: read_values/);
+    // Both rounds are counted; the answer's own length is told apart.
+    assert.deepEqual(result.response.usage, { promptTokens: 200, completionTokens: 20, totalTokens: 220, answerTokens: 10 });
+    assert.equal(client.sent[0].think, false);
+    assert.equal(client.sent[0].model, 'gemma4:e2b-it-qat');
+  });
+
+  it('is off until switched on', async () => {
+    const client = model([{ content: '6.2 knots.' }]);
+    const request = plugin(client, { answers: { lookups: undefined } });
+    const result = await ask(request, 'How fast?');
+    assert.equal(result.lookups, undefined);
+    assert.equal(client.sent[0].tools, undefined);
+    assert.deepEqual((await request('/ai/status')).body.lookups, { enabled: false });
+  });
+
+  it('streams the answer, and says what is being looked up on the way', async () => {
+    const client = model([{ content: 'Let me look. ', ...call('list_alarms') }, { content: 'The bilge water is high.' }]);
+    const { lines } = await plugin(client)('/bridge/stream', { toolId: 'ask-vessel-ai', prompt: 'Any 1 alarm?' });
+    const kinds = lines.map(({ type, text }) => `${type}${type === 'lookup' ? `:${text}` : ''}`);
+    assert.ok(kinds.indexOf('lookup:active alarms') > kinds.indexOf('token'), kinds.join());
+    // From the last lookup on, the text is the answer.
+    const answer = lines.slice(kinds.lastIndexOf('lookup:active alarms') + 1).filter(({ type }) => type === 'token').map(({ text }) => text).join('');
+    assert.equal(answer, 'The bilge water is high.');
+    assert.equal(lines.at(-1).response.answer, answer);
+    assert.match(lines.at(-1).lookups[1].result, /1 active, 1 normal:\nalarm: Bilge water high/);
+  });
+
+  it('answers /ai/query the same way', async () => {
+    const { status, body } = await plugin(model([{ content: '12.94 V' }]))('/ai/query', { prompt: 'House battery voltage?' });
+    assert.equal(status, 200);
+    assert.equal(body.answer, '12.94 V');
+    assert.equal(body.messages, undefined);
+  });
+
+  it('uses the ticked paths, and says why, when lookups cannot be done', async () => {
+    const cases = [
+      [model([{ content: 'ok 1' }], [{ ...GEMMA, capabilities: ['completion'] }]), {}, /cannot call tools/],
+      [model([Object.assign(new Error('"gemma4" does not support tools'), { status_code: 400 }), { content: 'ok 1' }], []), {}, /cannot call tools/],
+      [model([{ content: 'ok 1' }]), { advanced: { numCtx: 2048 } }, /context window is 2048 tokens/]
+    ];
+    for (const [client, options, why] of cases) {
+      const result = await ask(plugin(client, { options }), 'How fast?');
+      assert.equal(result.response && result.response.answer, 'ok 1', JSON.stringify(result));
+      assert.match(result.lookupsNotUsed, why);
+      assert.equal(client.sent.at(-1).tools, undefined);
+      assert.ok('navigation.speedOverGround' in result.context.selectedData);
+    }
+    const request = plugin(cases[0][0]);
+    const { lookups } = (await request('/ai/status')).body;
+    assert.equal(lookups.enabled, true);
+    assert.match(lookups.problem, /cannot call tools/);
+  });
+
+  it('tries again smaller when the GPU is out of memory', async () => {
+    const client = model([new Error('CUDA error: out of memory'), { content: '12.94 V' }]);
+    const result = await ask(plugin(client), 'House battery voltage?');
+    assert.equal(result.response.answer, '12.94 V');
+    assert.deepEqual(client.sent.map(({ options }) => options.num_ctx), [8192, 4096]);
+    assert.ok(client.sent[1].tools);
+  });
+
+  it("keeps the operator's own instructions, without the default's", async () => {
+    const system = async (systemPrompt) => {
+      const client = model([{ content: '12.94 V' }]);
+      await ask(plugin(client, { answers: { systemPrompt } }), 'House battery voltage?');
+      return client.sent[0].messages[0].content;
+    };
+    const added = await system(`${DEFAULT_SYSTEM_PROMPT} Always answer in Finnish.`);
+    assert.match(added, /own instructions:\nAlways answer in Finnish\.$/);
+    assert.doesNotMatch(added, /Use only the provided Signal K context/);
+    assert.match(await system('Talk like a pilot.'), /own instructions:\nTalk like a pilot\.$/);
+    assert.doesNotMatch(await system(DEFAULT_SYSTEM_PROMPT), /own instructions/);
+  });
+
+  it('counts the wait over all rounds, not one by one', async () => {
+    const slow = model([call('list_alarms'), call('list_alarms')]);
+    const { chat } = slow;
+    slow.chat = async (request) => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return chat(request);
+    };
+    const result = await ask(plugin(slow, { answers: { requestTimeoutMs: 50 } }), 'Any alarms?');
+    assert.equal(result.type, 'error');
+    assert.equal(result.error.code, 'timeout');
+    assert.match(result.error.message, /after 50 ms/);
+    assert.ok(slow.sent.length < 4, `${slow.sent.length} rounds`);
+  });
+
+  it('refuses an empty question, and one asked while the plugin is off', async () => {
+    const client = model([{ content: '1' }]);
+    assert.equal((await ask(plugin(client), '  ')).error.code, 'validation-failed');
+    assert.equal((await ask(plugin(client, { options: { enabled: false } }), 'Speed?')).error.code, 'disabled');
+    assert.equal(client.sent.length, 0);
+  });
+
+  it('asks history and Watchkeeper of this server only, as the one who asks', async () => {
+    const asked = [];
+    const fetchImpl = async (url, init) => {
+      asked.push([String(url).split('?')[0], new Headers(init.headers).get('cookie')]);
+      return String(url).includes('/watch/status')
+        ? new Response(JSON.stringify({ activeFindings: [{ severity: 'warn', title: 'Fan low', message: 'Below normal' }, { title: 'Old', clearedAt: 1 }] }))
+        : new Response(JSON.stringify({ values: [{ path: 'electrical.batteries.house.voltage', method: 'average' }], data: [[at(), 13.4], [at(), 12.9]] }));
+    };
+    const client = model([
+      { tool_calls: [...call('watchkeeper_findings').tool_calls, ...call('get_history', { path: 'electrical.batteries.house.voltage', hours: 3 }).tool_calls] },
+      { content: 'Down 0.5 V.' }
+    ]);
+    const { body } = await plugin(client, { fetchImpl })('/bridge/execute', { toolId: 'ask-vessel-ai', prompt: 'Battery trend?' }, { cookie: 'JAUTHENTICATION=me' });
+    assert.deepEqual(body.lookups.slice(1).map(({ result }) => result), [
+      'warn: Fan low. Below normal',
+      'electrical.batteries.house.voltage over the last 3 h: first 13.4 V, last 12.9 V (down by 0.5 V), lowest 12.9 V, highest 13.4 V, average 13.15 V.'
+    ]);
+    assert.deepEqual(asked, [
+      ['http://localhost:3999/plugins/signalk-watchkeeper/watch/status', 'JAUTHENTICATION=me'],
+      ['http://localhost:3999/signalk/v2/api/history/values', 'JAUTHENTICATION=me']
+    ]);
+  });
+});
+
+describe('what the model is told first', () => {
+  it('names the most serious alarms, so that an answer can', () => {
+    const start = (count) => {
+      const active = Array.from({ length: count }, (_, index) => ({ state: 'warn', message: `Tank ${index + 1} low`, about: `tanks.t${index + 1}` }));
+      return startingPoint({ leaves: [], alarms: { active, normal: 3 } });
+    };
+    assert.match(start(0), /Active alarms: none\n[^-]/);
+    assert.match(start(2), /Active alarms: 2\n- warn: Tank 1 low \[tanks\.t1\]\n- warn: Tank 2 low \[tanks\.t2\]\nReadings/);
+    assert.match(start(9), /- warn: Tank 5 low \[tanks\.t5\]\n- and 4 more: list_alarms has them all\n/);
+    assert.match(startingPoint({ leaves: [], alarms: { active: [], normal: 0 } }), /Active alarms: unknown/);
+  });
+});
+
+describe("the boat's readings", () => {
+  it('include branches the plugin does not know, and survive data that points at itself', async () => {
+    const tree = boat();
+    tree.galley.loop = tree.galley;
+    const odd = {};
+    odd.self = odd;
+    tree.galley.odd = leaf([odd]);
+    tree.notifications.loop = tree.notifications;
+    const whole = selfTree(hostOf(tree), ['navigation', 'tanks']);
+    const leaves = leavesOf(whole);
+    assert.equal(leaves.find(({ path }) => path === 'galley.oven.temperature').text, '180 °C');
+    assert.equal(leaves.find(({ path }) => path === 'galley.odd').text, '[unreadable]');
+    assert.equal(alarmsOf(whole).active.length, 1);
+    const lookups = createLookups({ leaves, alarms: alarmsOf(whole) });
+    assert.match(await lookups.call('search_paths', { words: 'oven' }), /180 °C/);
+    // A server that lists nothing still gives the branches asked for.
+    assert.deepEqual(Object.keys(selfTree({ getSelfPath: (path) => read(tree, path) }, ['tanks'])), ['name', 'tanks']);
+  });
+});

@@ -5,7 +5,6 @@ const {
   getAiAvailability,
   resolveOffload,
   normalizeAiConfig,
-  queryAiModel,
   readJsonBody,
   redactUrl,
   resetRuntimeState,
@@ -22,6 +21,7 @@ const {
   resolveHistoryPaths,
   resolveWindow
 } = require('./lib/history-service.cjs');
+const { describeLookups } = require('./lib/lookup-chat.cjs');
 const { SETTING_LABELS, migrateSettings, readSettings, settingsSchema, settingsUiSchema } = require('./lib/settings.cjs');
 
 // A selection is prompt material: every path is prompt-eval work on the GPU,
@@ -235,6 +235,8 @@ module.exports = function createPlugin(app, dependencies = {}) {
         keepAlive: config.keepAlive,
         gpuAutoTune: config.gpuAutoTune,
         aiDataPaths: config.aiDataPaths,
+        // Only asked of a server that answers: a dead one would be waited for twice.
+        lookups: availability.backendReachable ? await describeLookups(config, dependencies) : { enabled: config.lookups },
         history: describeHistory(config),
         signalKSelfId: typeof app.selfId === 'string' ? app.selfId : undefined,
         aiAvailable: availability.available,
@@ -257,10 +259,9 @@ module.exports = function createPlugin(app, dependencies = {}) {
     try {
       const config = getConfig();
       const body = await readJsonBody(req);
-      const payload = await bridgeService.buildAiPayload(body, config, {
+      const result = await bridgeService.ask(body, config, {
         authHeaders: authHeadersFromRequest(req)
       });
-      const result = await queryAiModel(payload, config, dependencies);
       res.status(200).json(result);
     } catch (error) {
       sendError(res, error, 502, 'Unknown AI backend failure.');
@@ -780,6 +781,7 @@ module.exports = function createPlugin(app, dependencies = {}) {
    * independently parseable, and it survives Express's default handling without
    * needing an event-source content type. Each line is one of
    *   {"type":"token","text":"..."}
+   *   {"type":"lookup","text":"..."}   (what is being looked up; the text so far was not the answer)
    *   {"type":"result", ...}   (the same shape /bridge/execute returns)
    *   {"type":"error","error":{...}}
    *
@@ -860,7 +862,12 @@ module.exports = function createPlugin(app, dependencies = {}) {
           writeLine({ type: 'token', text });
         },
         abortController.signal,
-        { authHeaders: authHeadersFromRequest(req) }
+        {
+          authHeaders: authHeadersFromRequest(req),
+          onLookup: (text) => {
+            writeLine({ type: 'lookup', text });
+          }
+        }
       );
 
       // streamTool reports a bad request by *returning* an error result rather

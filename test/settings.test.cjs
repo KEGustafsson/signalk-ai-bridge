@@ -30,6 +30,7 @@ const NESTED = Object.freeze({
     warmupOnStart: false
   },
   answers: {
+    lookups: true,
     systemPrompt: 'Be brief.',
     temperature: 0.5,
     topP: 0.8,
@@ -62,6 +63,7 @@ const FLAT = Object.freeze({
   apiKey: 'k1',
   keepAlive: '1h',
   warmupOnStart: false,
+  lookups: true,
   systemPrompt: 'Be brief.',
   temperature: 0.5,
   topP: 0.8,
@@ -91,6 +93,8 @@ const PREVIOUS_FORM = Object.freeze({
   enabled: { type: 'boolean', default: true },
   baseUrl: { type: 'string', default: 'http://localhost:11434' },
   model: { type: 'string', default: 'gemma4' },
+  // Newer than the sections: off, so that an update sends no more than before.
+  lookups: { type: 'boolean', default: false },
   systemPrompt: { type: 'string', default: DEFAULT_SYSTEM_PROMPT },
   requestTimeoutMs: { type: 'integer', default: 120000, minimum: 0, maximum: 300000 },
   temperature: { type: 'number', default: 0.2, minimum: 0, maximum: 2 },

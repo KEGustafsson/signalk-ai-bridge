@@ -22,6 +22,25 @@ export interface AiTokenUsage {
   readonly promptTokens?: number;
   readonly completionTokens?: number;
   readonly totalTokens?: number;
+  /** After lookups: the tokens of the answer itself, without the rounds before it. */
+  readonly answerTokens?: number;
+}
+
+/** One lookup the model made, or the first search made for it. */
+export interface AiLookup {
+  readonly name: string;
+  /** What it was about, in words. */
+  readonly about: string;
+  readonly automatic?: boolean;
+  /** What came back, as the model saw it. */
+  readonly result: string;
+}
+
+/** Whether the model looks readings up, as reported by `/ai/status`. */
+export interface AiLookupStatus {
+  readonly enabled: boolean;
+  /** Why they cannot be used although they are on. */
+  readonly problem?: string;
 }
 
 export interface AiBridgeResponse {
@@ -33,7 +52,7 @@ export interface AiBridgeResponse {
 }
 
 export interface AiChatMessage {
-  readonly role: 'system' | 'user' | 'assistant';
+  readonly role: 'system' | 'user' | 'assistant' | 'tool';
   readonly content: string;
 }
 

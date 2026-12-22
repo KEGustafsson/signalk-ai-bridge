@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * Asks a local model about twenty questions about the boat, three ways each:
- * with the ticked paths, as the plugin does today; with everything ticked; and
- * with lookups. Reads only; nothing on the server or in the plugin's settings
+ * with the ticked paths; with everything ticked; and with lookups, the plugin's
+ * "Let the model look up readings" setting. Reads only; nothing on the server or in the plugin's settings
  * is changed.
  *
  *   node trial/run.mjs                       the Signal K server on this machine
@@ -23,13 +23,12 @@ const require = createRequire(import.meta.url);
 const { getAiAvailability, normalizeAiConfig } = require('../lib/ai-service.cjs');
 const { normalizeAiDataPaths } = require('../lib/bridge-service.cjs');
 const { normalizeHistoryConfig, resolveHistoryPaths } = require('../lib/history-service.cjs');
-const { askToday, askWithLookups } = require('./ask.cjs');
+const { appFor, askLookingUp, askTicked, historyAt } = require('./ask.cjs');
 const { startDemoVessel } = require('./demo-vessel.cjs');
 const { grade } = require('./grade.cjs');
-const { createLookups } = require('./lookups.cjs');
 const { buildQuestions } = require('./questions.cjs');
 const { reportText } = require('./report.cjs');
-const { alarmsOf, appFor, leavesOf } = require('./vessel.cjs');
+const { alarmsOf, leavesOf } = require('../lib/vessel-readings.cjs');
 
 const HELP = `Usage: node trial/run.mjs [options]
   --signalk <url>     Signal K server (default http://localhost:3000)
@@ -272,7 +271,7 @@ async function main() {
         leaves: leavesOf(tree),
         alarms: alarmsOf(tree),
         findings: watch && Array.isArray(watch.activeFindings) ? watch.activeFindings.filter((finding) => finding.clearedAt === undefined) : undefined,
-        history: recorded ? history : undefined
+        history: recorded ? historyAt(history) : undefined
       };
     };
 
@@ -326,8 +325,8 @@ async function main() {
         try {
           const ticked = method === 'everything' ? everythingIn(tree) : selection;
           const result = method !== 'lookup'
-            ? await askToday({ app: appFor(tree), config: { ...config, ...historyConfig, historyPaths, aiDataPaths: ticked }, client, question: question.question })
-            : await askWithLookups({ source, lookups: createLookups(source), config, client, model, disableThinking, question: question.question });
+            ? await askTicked({ app: appFor(tree), config: { ...config, ...historyConfig, historyPaths, aiDataPaths: ticked }, client, question: question.question })
+            : await askLookingUp({ source, config: { ...config, model }, client, question: question.question });
           Object.assign(row, result, grade(expected, result.answer, { question: question.question, readings: source.leaves.filter((leaf) => typeof leaf.raw === 'number') }));
         } catch (error) {
           Object.assign(row, { verdict: 'failed', why: error.message, seconds: Number(((Date.now() - started) / 1000).toFixed(1)), answer: '' });

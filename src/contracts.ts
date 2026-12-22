@@ -1,6 +1,7 @@
 import type {
   AiChatMessage,
   AiBridgeResponse,
+  AiLookup,
   AiRequestContext,
   ApiError
 } from './types.js';
@@ -13,6 +14,10 @@ export interface AskVesselAiResult {
   readonly context?: AiRequestContext;
   readonly requestMessages?: readonly AiChatMessage[];
   readonly response: AiBridgeResponse;
+  /** What was looked up, when the answer was made that way. */
+  readonly lookups?: readonly AiLookup[];
+  /** Why the ticked paths were used although lookups are on. */
+  readonly lookupsNotUsed?: string;
 }
 
 export interface ToolErrorResult {

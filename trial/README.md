@@ -1,18 +1,19 @@
 # Lookup trial
 
-Should Ask AI let the model look things up, instead of sending it the paths you
-ticked? This trial answers that on your own boat, with your own model, before
-anything in the plugin is changed.
+Should you switch on **Let the model look up readings**, or keep sending the
+paths you ticked? This trial answers that on your own boat, with your own model,
+without changing the plugin's settings.
 
 It asks about twenty questions, each in three ways:
 
-- **Today:** the plugin's own code, with your saved path selection and settings.
-- **Everything ticked:** the same code with every path selected. It needs no
-  change to the plugin, so it is what lookups have to beat. What does not fit in
+- **Today:** the ticked paths, with your saved path selection and settings.
+- **Everything ticked:** the same with every path selected. It is the simpler
+  change to make, so it is what lookups have to beat. What does not fit in
   the context window is left out.
-- **Lookups:** the model starts with almost nothing and calls five read-only
-  lookups: find readings by everyday words, read values, history, active alarms,
-  and what Watchkeeper finds unusual.
+- **Lookups:** the model starts with almost nothing and looks up what it needs:
+  see [Lookups](../docs/how-it-works.md#lookups).
+
+All three run through the plugin's own code.
 
 The right answers are worked out from the boat's live data just before each
 question. The questions fit the boat: what it has no reading for is not asked,
@@ -114,7 +115,7 @@ An unclear answer is for you to read. Until then its question is left out of the
 comparison, for every way. Change its `verdict` in `results.json` to `right`,
 `partly` or `wrong`, and make the report again with `--report`, as above.
 
-Lookups pass, and are worth building in, when all five hold:
+Lookups pass, and are worth switching on, when all five hold:
 
 1. they are right more often than both other ways;
 2. where today's paths hold the data, they lose at most one question that today

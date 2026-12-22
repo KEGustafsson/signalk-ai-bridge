@@ -174,6 +174,28 @@ describe('streamBridgeRequest', () => {
     assert.equal(result.type, 'ask-vessel-ai-result');
   });
 
+  it('says what is being looked up, and takes the conversation that comes back', async () => {
+    const seen: string[] = [];
+    const api: AppPanelProps = {
+      bridgeFetch: async () =>
+        ndjsonResponse([
+          '{"type":"token","text":"Let me see."}\n{"type":"lookup","text":"fuel level"}\n{"type":"token","text":"41 %"}\n',
+          '{"type":"ask-vessel-ai-result","prompt":"Fuel?","requestMessages":[{"role":"tool","content":"fuel: 41 %"}],' +
+            '"lookups":[{"name":"search_paths","about":"fuel level","result":"fuel: 41 %"}],"response":{"answer":"41 %"}}\n'
+        ])
+    };
+
+    const result = await streamBridgeRequest(
+      api,
+      { toolId: 'ask-vessel-ai', prompt: 'Fuel?' },
+      (text) => seen.push(text),
+      (text) => seen.push(`(${text})`)
+    );
+
+    assert.deepEqual(seen, ['Let me see.', '(fuel level)', '41 %']);
+    assert.equal(result.type === 'ask-vessel-ai-result' ? result.lookups?.[0]?.about : '', 'fuel level');
+  });
+
   it('surfaces a trailing error line as a tool error', async () => {
     const api: AppPanelProps = {
       bridgeFetch: async () =>

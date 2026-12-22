@@ -1,7 +1,7 @@
 'use strict';
 
-const { historyOf } = require('./lookups.cjs');
-const { wordsOf } = require('./vessel.cjs');
+const { historyOf } = require('../lib/lookups.cjs');
+const { wordsOf } = require('../lib/vessel-readings.cjs');
 
 /**
  * About twenty questions an owner would ask, fitted to the boat: each looks for

@@ -9,13 +9,14 @@ const path = require('node:path');
 const { after, before, describe, it } = require('node:test');
 const { promisify } = require('node:util');
 const { normalizeAiConfig } = require('../lib/ai-service.cjs');
-const { MAX_ROUNDS, askWithLookups } = require('./ask.cjs');
+const { createLookups } = require('../lib/lookups.cjs');
+const { MAX_ROUNDS } = require('../lib/lookup-chat.cjs');
+const { alarmsOf, leavesOf } = require('../lib/vessel-readings.cjs');
+const { appFor, askLookingUp, askTicked, historyAt } = require('./ask.cjs');
 const { startDemoVessel, vesselTree } = require('./demo-vessel.cjs');
 const { grade } = require('./grade.cjs');
-const { createLookups } = require('./lookups.cjs');
 const { buildQuestions } = require('./questions.cjs');
 const { judge, reportText, summarize } = require('./report.cjs');
-const { alarmsOf, leavesOf } = require('./vessel.cjs');
 
 const sourceOf = (tree = vesselTree(), more = {}) => ({ leaves: leavesOf(tree), alarms: alarmsOf(tree), findings: undefined, history: undefined, ...more });
 const leaf = (tree, wanted) => leavesOf(tree).find((item) => item.path === wanted);
@@ -88,14 +89,14 @@ describe('trial: lookups', () => {
   });
 
   it('tells no Watchkeeper from nothing found', async () => {
-    assert.match(await lookups.call('watchkeeper_findings', {}), /not running/);
+    assert.match(await lookups.call('watchkeeper_findings', {}), /did not answer/);
     assert.match(await createLookups(sourceOf(undefined, { findings: [] })).call('watchkeeper_findings', {}), /nothing unusual/);
   });
 
   it('reads history for a path, a group or words, in the same units', async () => {
     const boat = await startDemoVessel();
     try {
-      const past = createLookups(sourceOf(undefined, { history: { baseUrl: boat.url } }));
+      const past = createLookups(sourceOf(undefined, { history: historyAt({ baseUrl: boat.url }) }));
       const voltage = await past.call('get_history', { path: 'electrical.batteries.house.voltage', hours: 6 });
       assert.match(voltage, /first 13\.46 V, last 12\.94 V \(down by 0\.52 V\)/);
       assert.equal(await past.call('get_history', { path: 'house battery voltage', hours: 6 }), voltage);
@@ -111,7 +112,7 @@ describe('trial: history of directions', () => {
   const pastOf = async (wanted, values) => {
     const tree = vesselTree();
     const fetch = async () => ({ ok: true, status: 200, headers: new Headers(), text: async () => '', json: async () => ({}), body: new Blob([JSON.stringify({ values: [{ path: wanted, method: 'average' }], data: values.map((value, at) => [new Date(at * 1000).toISOString(), value]) })]).stream() });
-    return createLookups(sourceOf(tree, { history: { baseUrl: 'http://demo' } }), { fetchImpl: fetch }).call('get_history', { path: wanted });
+    return createLookups(sourceOf(tree, { history: historyAt({ baseUrl: 'http://demo' }) }), { fetchImpl: fetch }).call('get_history', { path: wanted });
   };
 
   it('goes through north the short way, and says which bounds are not known', async () => {
@@ -126,8 +127,6 @@ describe('trial: history of directions', () => {
 
 describe('trial: the history key', () => {
   it('reaches a server on this computer by either way of asking', async () => {
-    const { askToday } = require('./ask.cjs');
-    const { appFor } = require('./vessel.cjs');
     const tree = vesselTree();
     const seen = [];
     const answer = async (url, init) => {
@@ -136,13 +135,13 @@ describe('trial: the history key', () => {
     };
     // Port 3000 here is what the reader takes for its own server.
     const history = { baseUrl: 'http://localhost:3000', token: 'key' };
-    await createLookups(sourceOf(tree, { history }), { fetchImpl: answer }).call('get_history', { path: 'navigation.speedOverGround' });
+    await createLookups(sourceOf(tree, { history: historyAt(history) }), { fetchImpl: answer }).call('get_history', { path: 'navigation.speedOverGround' });
 
     const real = globalThis.fetch;
     globalThis.fetch = answer;
     try {
       const config = { ...normalizeAiConfig({}, {}), historyEnabled: true, historyServerUrl: history.baseUrl, historyApiKey: 'key', historyPaths: ['navigation.speedOverGround'], historyTimeoutMs: 1000, historySamples: 12, historyDurationSeconds: 3600, aiDataPaths: ['navigation.speedOverGround'] };
-      await askToday({ app: appFor(tree), config, client: player([{ content: '6.2' }]), question: 'Speed?' });
+      await askTicked({ app: appFor(tree), config, client: player([{ content: '6.2' }]), question: 'Speed?' });
     } finally {
       globalThis.fetch = real;
     }
@@ -357,7 +356,8 @@ function player(replies) {
     chat: async (request) => {
       sent.push(structuredClone(request));
       const reply = replies[Math.min(sent.length, replies.length) - 1];
-      return { message: { role: 'assistant', content: '', ...reply }, prompt_eval_count: 100, eval_count: 10 };
+      // Without tools there is nothing to call: only an answer.
+      return { message: { role: 'assistant', content: '', ...(request.tools ? reply : { content: reply.content || 'Done.' }) }, prompt_eval_count: 100, eval_count: 10 };
     }
   };
 }
@@ -365,10 +365,7 @@ const call = (name, args) => ({ tool_calls: [{ function: { name, arguments: args
 
 describe('trial: the lookup loop', () => {
   const config = normalizeAiConfig({}, {});
-  const ask = (client, question = 'House battery voltage?') => {
-    const source = sourceOf();
-    return askWithLookups({ source, lookups: createLookups(source), config, client, model: 'm', disableThinking: true, question });
-  };
+  const ask = (client, question = 'House battery voltage?') => askLookingUp({ source: sourceOf(), config, client, question });
 
   it('hands the result back and returns the answer', async () => {
     const client = player([call('search_paths', { words: 'house battery voltage' }), { content: '12.94 V' }]);
@@ -378,7 +375,6 @@ describe('trial: the lookup loop', () => {
     assert.equal(result.promptTokens, 200);
     assert.equal(client.sent[1].messages.at(-1).role, 'tool');
     assert.match(client.sent[1].messages.at(-1).content, /12\.94 V/);
-    assert.equal(client.sent[0].think, false);
     // The first search is made for the model, with the question's own words.
     assert.match(client.sent[0].messages.at(-1).content, /A first search[^]*electrical\.batteries\.house\.voltage[^:]*: 12\.94 V/);
   });

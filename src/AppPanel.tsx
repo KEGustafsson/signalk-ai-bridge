@@ -2,7 +2,7 @@ import React from 'react';
 import { streamBridgeRequest } from './bridgeRuntime.js';
 import type { AskVesselAiResult, ToolResult } from './contracts.js';
 import type { AppPanelProps } from './panelTypes.js';
-import type { AcceleratorStatus, AiChatMessage, AiHistoryFetchStatus, AiHistoryStatus } from './types.js';
+import type { AcceleratorStatus, AiChatMessage, AiHistoryFetchStatus, AiHistoryStatus, AiLookupStatus } from './types.js';
 import { pickerFromBrowse, retickedFromChange, statusKeepingNewerLists, withSelectionLists, withUnlistedSelection } from './pathSelection.js';
 
 interface AiInput {
@@ -34,6 +34,7 @@ interface BackendStatus {
   readonly keepAlive?: string;
   readonly accelerator?: AcceleratorStatus;
   readonly aiDataPaths?: readonly string[];
+  readonly lookups?: AiLookupStatus;
   readonly history?: AiHistoryStatus;
   readonly signalKSelfId?: string;
   readonly aiAvailable?: boolean;
@@ -483,7 +484,8 @@ function getAskAiRequestText(result: AskVesselAiResult, fallbackPrompt: string):
 async function runTool(
   props: AppPanelProps,
   aiInput: AiInput,
-  onToken: (text: string) => void
+  onToken: (text: string) => void,
+  onLookup: (text: string) => void
 ): Promise<ToolResult> {
   return streamBridgeRequest(
     props,
@@ -491,7 +493,8 @@ async function runTool(
       toolId: 'ask-vessel-ai',
       prompt: aiInput.prompt
     },
-    onToken
+    onToken,
+    onLookup
   );
 }
 
@@ -500,6 +503,8 @@ export default function AppPanel(props: AppPanelProps) {
   const [isLoading, setIsLoading] = React.useState<boolean>(false);
   // Text accumulated from the stream, shown until the final result arrives.
   const [streamingAnswer, setStreamingAnswer] = React.useState<string>('');
+  // What the model is looking up at the moment, before it answers.
+  const [lookingUp, setLookingUp] = React.useState<string>('');
   const [aiRequestLog, setAiRequestLog] = React.useState<AiRequestLogEntry[]>([]);
   const [backendStatus, setBackendStatus] = React.useState<BackendStatus | null>(null);
   // The status route is polled once, on mount, and each poll costs the
@@ -624,6 +629,7 @@ export default function AppPanel(props: AppPanelProps) {
 
     setIsLoading(true);
     setStreamingAnswer('');
+    setLookingUp('');
     setToolResult(null);
     const trimmedPrompt = aiInput.prompt.trim();
     setAiRequestLog((previous) => {
@@ -640,6 +646,10 @@ export default function AppPanel(props: AppPanelProps) {
     try {
       const result = await runTool(props, aiInput, (text) => {
         setStreamingAnswer((previous) => previous + text);
+      }, (text) => {
+        // Whatever it said before looking something up was not the answer.
+        setStreamingAnswer('');
+        setLookingUp(text);
       });
       // The result's answer is authoritative — it is the complete text the
       // backend assembled, so the streamed preview is discarded rather than
@@ -1061,6 +1071,13 @@ export default function AppPanel(props: AppPanelProps) {
           }}
         >
           <h3 style={{ marginTop: 0 }}>AI Path Selection</h3>
+          {backendStatus?.lookups?.enabled ? (
+            <p style={{ margin: '0 0 0.5rem 0', color: backendStatus.lookups.problem ? '#9a3412' : '#475569' }}>
+              {backendStatus.lookups.problem
+                ? `Lookups are on but cannot be used: ${backendStatus.lookups.problem}. The paths here are sent instead.`
+                : 'Lookups are on: the model finds the readings it needs itself, so nothing has to be ticked here. These paths are only sent if lookups cannot be used.'}
+            </p>
+          ) : null}
           {backendStatus?.aiDataPaths && backendStatus.aiDataPaths.length > 0 ? (
             <>
               <p style={{ margin: '0 0 0.25rem 0', color: '#475569', fontSize: '0.9rem' }}>
@@ -1162,6 +1179,11 @@ export default function AppPanel(props: AppPanelProps) {
               signalk-to-influxdb2 or signalk-parquet.
             </p>
           )}
+          {backendStatus?.lookups?.enabled && !backendStatus.lookups.problem ? (
+            <p style={{ margin: '0.5rem 0 0 0', color: '#475569' }}>
+              Lookups are on: the model reads the history of any path when a question needs it, whatever is chosen here.
+            </p>
+          ) : null}
 
           <PathPicker
             state={historyPathsState}
@@ -1423,7 +1445,9 @@ export default function AppPanel(props: AppPanelProps) {
             <p style={{ margin: 0, fontWeight: 600, color: '#1d4ed8' }}>
               {streamingAnswer.length > 0 ? 'Streaming AI response...' : getLoadingLabel(backendStatus)}
             </p>
-            {streamingAnswer.length > 0 ? (
+            {streamingAnswer.length === 0 && lookingUp.length > 0 ? (
+              <p style={{ margin: 0, color: '#475569' }}>Looking up: {lookingUp}</p>
+            ) : streamingAnswer.length > 0 ? (
               <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
                 {streamingAnswer}
                 <span aria-hidden="true" style={{ color: '#1d4ed8' }}>
@@ -1439,6 +1463,27 @@ export default function AppPanel(props: AppPanelProps) {
         ) : toolResult?.type === 'ask-vessel-ai-result' ? (
           <div style={{ display: 'grid', gap: '0.75rem' }}>
             <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{toolResult.response.answer}</p>
+            {toolResult.lookupsNotUsed ? (
+              <p style={{ margin: 0, color: '#9a3412' }}>
+                Answered from the ticked paths, not by looking readings up: {toolResult.lookupsNotUsed}.
+              </p>
+            ) : null}
+            {toolResult.lookups ? (
+              <details>
+                <summary>What was looked up ({toolResult.lookups.length})</summary>
+                <ol style={{ margin: '0.5rem 0 0 0', paddingLeft: '1.4rem' }}>
+                  {toolResult.lookups.map((lookup, index) => (
+                    <li key={index} style={{ overflowWrap: 'anywhere' }}>
+                      {lookup.about}
+                      {lookup.automatic ? ' (first search, with your own words)' : ''}
+                      <pre style={{ margin: '0.25rem 0 0.5rem 0', whiteSpace: 'pre-wrap', fontSize: '0.85rem', color: '#475569' }}>
+                        {lookup.result}
+                      </pre>
+                    </li>
+                  ))}
+                </ol>
+              </details>
+            ) : null}
             <p style={{ margin: 0, color: '#475569' }}>
               Model: {toolResult.response.model}
               <br />
@@ -1477,7 +1522,7 @@ export default function AppPanel(props: AppPanelProps) {
             </p>
             {typeof backendStatus?.maxTokens === 'number' &&
             toolResult.response.usage?.completionTokens !== undefined &&
-            toolResult.response.usage.completionTokens >= backendStatus.maxTokens ? (
+            (toolResult.response.usage.answerTokens ?? toolResult.response.usage.completionTokens) >= backendStatus.maxTokens ? (
               <p
                 style={{
                   margin: 0,

@@ -12,6 +12,12 @@ read the server's
 (`GET /signalk/v2/api/history/values`) before each question, and put the result
 in the same prompt as the live snapshot, under a `history` key.
 
+With **Answers → Let the model look up readings** on, none of this has to be set
+up beyond the provider: the model reads the history of any path when a question
+needs it, whether or not **Include recent history** is on. The server, key,
+provider and timeout below apply to that too. See
+[Lookups](how-it-works.md#lookups).
+
 ## What you need
 
 A history provider plugin has to be installed and recording on the same Signal K
