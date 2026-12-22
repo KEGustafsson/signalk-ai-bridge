@@ -12,6 +12,7 @@ const { wordsOf } = require('./vessel.cjs');
  * `expect(source)` returns one of
  *   { numbers: [{ label, path, raw, value, units }], words?: [[…alternatives], …] }
  *   { words: [[…alternatives], …] }
+ *   { reported: [{ words: […alternatives], message }, …] }  said, and not denied
  *   { trend: { says: […], denies: […] } }
  *   { absent: true }
  * or nothing when it cannot be told just now, and then it is not asked.
@@ -108,7 +109,7 @@ const TEMPLATES = [
       if (active.length === 0 && normal === 0) return undefined;
       if (active.length === 0) return { words: [['no active', 'no alarms', 'all alarms are normal', 'all normal', 'none', 'are normal']] };
       // Each alarm by a word of its own, from the end of its path or its message.
-      return { words: active.slice(0, 4).map((alarm) => tellingWords(`${alarm.about.split('.').slice(-2).join(' ')} ${alarm.message}`)) };
+      return { reported: active.slice(0, 4).map((alarm) => ({ words: tellingWords(`${alarm.about.split('.').slice(-2).join(' ')} ${alarm.message}`), message: alarm.message })) };
     }
   },
 
@@ -143,7 +144,7 @@ const TEMPLATES = [
       // Watchkeeper not answering is not Watchkeeper finding nothing.
       if (!Array.isArray(source.findings)) return undefined;
       if (source.findings.length === 0) return { words: [['nothing', 'no unusual', 'no findings', 'not noticed', "hasn't noticed", 'has not']] };
-      return { words: source.findings.slice(0, 3).map((finding) => tellingWords(finding.title)) };
+      return { reported: source.findings.slice(0, 3).map((finding) => ({ words: tellingWords(finding.title), message: finding.title })) };
     }
   }
 ];

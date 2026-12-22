@@ -28,7 +28,7 @@ function summarize(rows, method) {
   return {
     asked: own.length,
     ...count(own),
-    covered: { asked: covered.length, ...count(covered) },
+    covered: { asked: covered.length, ...count(covered), rightOn: covered.filter((row) => row.verdict === 'right').map((row) => row.key) },
     beyond: { asked: beyond.length, ...count(beyond) },
     medianSeconds: median(seconds),
     slowestSeconds: seconds.length > 0 ? Math.max(...seconds) : undefined,
@@ -47,11 +47,13 @@ function summarize(rows, method) {
 function judge(today, lookup, everything) {
   const best = everything && everything.right > today.right ? everything : today;
   const fewestWrong = Math.min(today.wrong, everything ? everything.wrong : Infinity);
+  // Question by question: one gained does not make up for one lost.
+  const lost = today.covered.rightOn.filter((key) => !lookup.covered.rightOn.includes(key)).length;
   const checks = [
     { text: `Lookups are right more often than ${everything ? 'both other ways' : "today's"} (${lookup.right} against ${best.right})`, ok: lookup.right > best.right },
     {
-      text: `Where today's paths hold the data, lookups lose at most ${BAR.mostLostOnCovered} (${lookup.covered.right} against ${today.covered.right})`,
-      ok: lookup.covered.right >= today.covered.right - BAR.mostLostOnCovered
+      text: `Where today's paths hold the data, lookups lose at most ${BAR.mostLostOnCovered} that it gets right (${lost} lost; ${lookup.covered.right} right against ${today.covered.right})`,
+      ok: lost <= BAR.mostLostOnCovered
     },
     { text: `Lookups are wrong no more often (${lookup.wrong} against ${fewestWrong})`, ok: lookup.wrong <= fewestWrong },
     { text: `Lookups break down on at most ${BAR.mostFailed * 100}% of the questions (${lookup.failed} of ${lookup.asked})`, ok: lookup.failed <= lookup.asked * BAR.mostFailed },

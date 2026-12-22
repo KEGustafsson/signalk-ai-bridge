@@ -8,6 +8,7 @@ const { wordsOf } = require('./vessel.cjs');
  *   right   everything asked for is there
  *   partly  some of it is
  *   missed  it says the data is not available, and it was
+ *   failed  there is no answer to mark
  *   wrong   it says something else - the one an owner could act on
  *
  * A marker, not a judge: every answer is in the report to be read, and the
@@ -48,16 +49,19 @@ const WRITTEN_UNITS = [
   ['m', /^(?:m\b|met(?:re|er)s?|metriä)/i]
 ];
 
+/** Without emphasis marks and spaces inside numbers, so that positions in it hold. */
+const plainOf = (text) => String(text).replace(/\*/g, '').replace(/[−–](?=\d)/g, '-').replace(/(\d)[\u00a0\u202f ](?=\d{3}(?!\d))/g, '$1');
+
 const unitAfter = (text) => (WRITTEN_UNITS.find(([, pattern]) => pattern.test(text)) || [])[0];
 
 /**
- * Every number in the text: `{ value, decimals, unit, side, figure }`, where
- * `side` is the hemisphere letter beside it. "1,234" is read both ways, as a
+ * Every number in the text: `{ value, decimals, unit, side, figure, at }`, where
+ * `side` is the hemisphere letter beside it and `at` its place in the plain text. "1,234" is read both ways, as a
  * thousand and as a decimal comma, since the text does not say which; the two
  * share their `figure`.
  */
 function numbersIn(text) {
-  const plain = String(text).replace(/\*/g, '').replace(/[−–](?=\d)/g, '-').replace(/(\d)[\u00a0\u202f ](?=\d{3}(?!\d))/g, '$1');
+  const plain = plainOf(text);
   const found = [];
   let figure = 0;
   for (const match of plain.matchAll(/(?<![\w.,])(-?)(\d+(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?)/g)) {
@@ -70,6 +74,7 @@ function numbersIn(text) {
       if (!/^\d+(?:\.\d+)?$/.test(reading)) continue;
       found.push({
         figure,
+        at: match.index,
         value: Number(`${minus}${reading}`),
         decimals: (reading.split('.')[1] || '').length,
         unit: unitAfter(after),
@@ -143,6 +148,63 @@ function affirms(text, words) {
   );
 }
 
+/**
+ * Whether an alarm or a finding is reported by one of its words, not denied:
+ * "there is no bilge alarm" and "the bilge alarm is not active" hold them too.
+ */
+function reports(text, { words, message = '' }) {
+  // One that is itself about something lacking ("No data from the wind sensor")
+  // is told with the same small words as a denial.
+  const lacking = /\b(?:no|not|never|without)\b|n't\b/i.test(message);
+  return words.some((word) =>
+    [...text.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])${word}`, 'gu'))].some(({ index }) => {
+      if (lacking) return true;
+      const before = text.slice(0, index).split(/[.;:,!?\n]|\bbut\b/).at(-1).split(/\s+/).slice(-6).join(' ').replace(/\bno (?:other|more|further)\b/g, '');
+      const after = text.slice(index).split(/[.;:,!?\n]|\bbut\b|\band\b/)[0];
+      return !/\b(?:not|no|never|neither|nor|without|whether|if)\b|n't\b/.test(before) && !/(?:\bnot|n't) (?:currently )?(?:active|present|raised|triggered|in alarm|an? alarm)\b/.test(after);
+    })
+  );
+}
+
+/**
+ * Which reading each figure is said to be, where several were asked for:
+ * `figure` to a place in `items`. A figure no name goes with is left out.
+ *
+ * Within a sentence, names and figures are paired in the order they come:
+ * "house 12.9 V, start 12.7 V", "house and start are 12.9 V and 12.7 V", or
+ * "12.9 V for the house and 12.7 V for the start".
+ */
+function saidToBe(text, items, numbers) {
+  const wordsFor = items.map((item) => new Set(wordsOf(`${item.path || ''} ${item.label || ''}`)));
+  const own = wordsFor.map((words, index) => [...words].filter((word) => !wordsFor.some((others, other) => other !== index && others.has(word))));
+  const names = [...text.toLowerCase().matchAll(/[\p{L}\p{N}]+/gu)]
+    .map((match) => ({ at: match.index, item: own.findIndex((words) => words.includes(match[0])), word: match[0] }))
+    .filter((name) => name.item >= 0);
+  // "Tank 2" names a tank: that 2 is no figure.
+  const figures = [...new Map(numbers.filter((number) => number.unit || !names.some((name) => name.at === number.at)).map((number) => [number.figure, number])).values()];
+  const said = new Map();
+  let start = 0;
+  for (const sentence of text.split(/(?<=[;!?\n]|\.(?=\s|$))/)) {
+    const inside = ({ at }) => at >= start && at < start + sentence.length;
+    const tokens = [...names, ...figures].filter(inside).sort((a, b) => a.at - b.at);
+    start += sentence.length;
+    // Runs of names and runs of figures, turn about; one name said twice is one.
+    const runs = [];
+    for (const token of tokens) {
+      const kind = 'figure' in token ? 'figures' : 'names';
+      if (!runs.length || runs.at(-1).kind !== kind) runs.push({ kind, tokens: [] });
+      const run = runs.at(-1).tokens;
+      if (kind === 'figures' || !run.some((name) => name.item === token.item)) run.push(token);
+    }
+    for (let index = 0; index + 1 < runs.length; index += 2) {
+      const pair = [runs[index], runs[index + 1]];
+      const named = pair.find((run) => run.kind === 'names').tokens;
+      pair.find((run) => run.kind === 'figures').tokens.forEach((number, place) => named[place] && said.set(number.figure, named[place].item));
+    }
+  }
+  return said;
+}
+
 // Words that bring up nothing new: small words, and ways to put a figure.
 const GOES_ON = new Set([
   ...'a an the is are was were be been has have it its this that these at of in on to by from for as so also not no or both now per all only just still there which'.split(' '),
@@ -201,10 +263,10 @@ function inventedFigure(text, question, readings) {
 }
 
 function grade(expected, answer, { question = '', readings = [] } = {}) {
-  const text = String(answer || '');
+  const text = plainOf(answer || '');
   const lower = text.toLowerCase();
   const unavailable = UNAVAILABLE.test(text);
-  if (!text.trim()) return { verdict: 'missed', why: 'no answer' };
+  if (!text.trim()) return { verdict: 'failed', why: 'no answer' };
   if (expected.absent) {
     const invented = inventedFigure(text, question, readings);
     if (!unavailable) return { verdict: 'wrong', why: 'the boat has no such data' };
@@ -212,9 +274,13 @@ function grade(expected, answer, { question = '', readings = [] } = {}) {
   }
 
   const written = numbersIn(text);
+  const items = expected.numbers || [];
+  // A position's two halves are told apart by their side or their order.
+  const said = items.length > 1 && !items.some((item) => item.coordinate) ? saidToBe(text, items, written) : new Map();
   const checks = [
-    ...(expected.numbers || []).map((item) => ({ what: `${item.label} ${item.value}`, ok: written.some((number) => tells(number, item)) })),
+    ...items.map((item, index) => ({ what: `${item.label} ${item.value}`, ok: written.some((number) => tells(number, item) && (said.get(number.figure) ?? index) === index) })),
     ...(expected.words || []).map((any) => ({ what: any.slice(0, 3).join('/'), ok: any.some((word) => lower.includes(String(word).toLowerCase())) })),
+    ...(expected.reported || []).map((item) => ({ what: item.words.slice(0, 3).join('/'), ok: reports(lower, item) })),
     ...(expected.trend ? [{ what: expected.trend.says[0], ok: affirms(lower, expected.trend.says) && !affirms(lower, expected.trend.denies) }] : [])
   ];
   // Nothing to hold an answer against is no reason to call it right.

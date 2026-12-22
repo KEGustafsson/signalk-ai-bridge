@@ -70,6 +70,9 @@ function requireSafe(url, secret, allowed) {
   );
 }
 
+/** Whether someone on the way could have changed what this server answered. */
+const canBeAltered = (base, allowed) => !allowed && !isLoopback(base) && new URL(base).protocol !== 'https:';
+
 /**
  * The history server the plugin is set to read, as reached from here:
  * `{ baseUrl, token, provider, keyHeld? }`, or nothing when that cannot be told.
@@ -80,9 +83,10 @@ function requireSafe(url, secret, allowed) {
  *
  * The status says "localhost" both for its own server and for another one on
  * that computer. From elsewhere, only the port tells them apart, so when it
- * differs the address has to be given.
+ * differs the address has to be given. So does another server's, when the
+ * status could have been altered on the way: nothing is asked of it.
  */
-export function historyTarget({ saved = {}, base, override, token = '', key = '', wanted = false }) {
+export function historyTarget({ saved = {}, base, override, token = '', key = '', wanted = false, allowed = false }) {
   const provider = saved.provider || '';
   const at = (url) => {
     const own = new URL(url).origin === new URL(base).origin;
@@ -92,7 +96,14 @@ export function historyTarget({ saved = {}, base, override, token = '', key = ''
   if (override) return at(override);
   if (!/^https?:/.test(saved.serverUrl || '')) return at(base);
   const port = (url) => new URL(url).port || (new URL(url).protocol === 'https:' ? '443' : '80');
-  if (!isLoopback(saved.serverUrl)) return at(saved.serverUrl);
+  if (!isLoopback(saved.serverUrl)) {
+    if (new URL(saved.serverUrl).origin === new URL(base).origin || !canBeAltered(base, allowed)) return at(saved.serverUrl);
+    if (!wanted) return undefined;
+    throw new Error(
+      `The plugin reads history from ${saved.serverUrl}, but that was read over plain http, where it can be altered on the way. ` +
+        'Give it with --history-url if it is right.'
+    );
+  }
   if (port(saved.serverUrl) === port(base)) return at(base);
   if (isLoopback(base)) return at(saved.serverUrl);
   if (!wanted) return undefined;
@@ -110,7 +121,7 @@ export function historyTarget({ saved = {}, base, override, token = '', key = ''
 export function modelServer({ given, saved, base, allowed = false }) {
   if (given || !saved || isLoopback(base)) return given || saved;
   if (isLoopback(saved)) throw new Error(`The plugin's model server is ${saved} on the Signal K computer. Say where that is from here with --ollama.`);
-  if (new URL(base).protocol !== 'https:' && !allowed) {
+  if (canBeAltered(base, allowed)) {
     throw new Error(
       `The plugin's model server is ${saved}, but that was read over plain http, where it can be altered on the way. ` +
         "The boat's data would go there, so give it with --ollama if it is right."
@@ -140,8 +151,9 @@ async function makeRunFolder(out) {
   }
 }
 
-async function getJson(url, token) {
+async function getJson(url, token, redirect = 'follow') {
   const response = await fetch(url, {
+    redirect,
     headers: { accept: 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
     signal: AbortSignal.timeout(15000)
   });
@@ -204,7 +216,8 @@ async function main() {
     const firstTree = await readTree();
 
     // The plugin's own settings, so "today" is today's setup and not a guess.
-    const status = await quietly(getJson(`${base}/plugins/signalk-ai-bridge/ai/status`, token));
+    // It says where the boat's data goes, so it has to come from the server asked.
+    const status = await quietly(getJson(`${base}/plugins/signalk-ai-bridge/ai/status`, token, 'error'));
     if (status && status.backend && status.backend !== 'ollama') console.log(`The plugin uses ${status.backend}; the trial asks Ollama.`);
     const fromPlugin = status && status.backend === 'ollama' ? status : {};
     const ollamaUrl = modelServer({ given: args.ollama, saved: fromPlugin.baseUrl, base, allowed: args['allow-http'] });
@@ -221,7 +234,7 @@ async function main() {
     const saved = (status && status.history) || {};
     const useHistory = args.history ? args.history === 'on' : saved.enabled === true;
     const history = historyTarget({
-      saved, base, override: args['history-url'], token, key: process.env.SIGNALK_AI_BRIDGE_HISTORY_API_KEY, wanted: useHistory
+      saved, base, override: args['history-url'], token, key: process.env.SIGNALK_AI_BRIDGE_HISTORY_API_KEY, wanted: useHistory, allowed: args['allow-http']
     });
     if (history) requireSafe(history.baseUrl, history.token, args['allow-http']);
     const recent = new URLSearchParams({

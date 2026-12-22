@@ -77,7 +77,7 @@ what is done, without a verdict.
 | `--history-url <url>` | The Signal K server to read history from, when the trial asks for it |
 | `--only lookup` | One method alone: `today`, `everything` or `lookup` |
 | `--ollama <url>`, `--model <name>` | Instead of the plugin's own settings. The address is needed when Signal K is on another computer over plain http, or its model server is on that computer |
-| `--allow-http` | Trust the network: send the login token to another computer unencrypted, and take the model server's address from it |
+| `--allow-http` | Trust the network: send the login token to another computer unencrypted, and take the model and history servers' addresses from it |
 
 Your own questions are the most telling ones. Each names the paths whose values
 the answer should hold, or says that the boat has no such thing:
@@ -111,7 +111,8 @@ right. "Ticked?" says whether today's method had the data at all.
 Lookups pass, and are worth building in, when all five hold:
 
 1. they are right more often than both other ways;
-2. where today's paths hold the data, they lose at most one question;
+2. where today's paths hold the data, they lose at most one question that today
+   gets right, whatever they gain on others;
 3. they are wrong no more often than either;
 4. they break down (an error or a time-out) on at most one question in ten;
 5. a typical answer takes at most 60 seconds.

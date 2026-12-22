@@ -166,7 +166,39 @@ describe('trial: marking', () => {
     assert.equal(verdict(volts, 'It is 13.4 V.'), 'wrong');
     assert.equal(verdict(volts, 'The house battery voltage is not available.'), 'missed');
     assert.equal(verdict({ numbers: [...volts.numbers, { label: 'amps', path: 'y', raw: -8.3, value: -8.3, units: 'A' }] }, '12.94 V'), 'partly');
-    assert.equal(verdict(volts, ''), 'missed');
+    assert.equal(verdict(volts, ''), 'failed');
+  });
+
+  it('holds each figure to the reading it is said to be', () => {
+    const item = (label, value) => ({ label: `${label} battery voltage`, path: `electrical.batteries.${label}.voltage`, raw: value, value, units: 'V' });
+    const both = { numbers: [item('house', 12.94), item('start', 12.71)] };
+    for (const right of [
+      'House battery: 12.94 V; start battery: 12.71 V.',
+      'The house battery is at 12.94 V and the start battery at 12.71 V.',
+      'The house and start batteries are at 12.94 V and 12.71 V.',
+      '12.94 V for the house and 12.71 V for the start.',
+      '- **Start:** 12.71 V\n- **House:** 12.94 V',
+      '12.94 V and 12.71 V'
+    ]) assert.equal(verdict(both, right), 'right', right);
+    for (const wrong of [
+      'House battery: 12.71 V; start battery: 12.94 V.',
+      'The house and start batteries are at 12.71 V and 12.94 V.',
+      '12.71 V for the house and 12.94 V for the start.'
+    ]) assert.equal(verdict(both, wrong), 'wrong', wrong);
+    const tanks = { numbers: [1, 2].map((tank) => ({ label: `tank ${tank}`, path: `tanks.fuel.${tank}.currentLevel`, raw: tank / 4, value: tank * 25, units: 'ratio' })) };
+    assert.equal(verdict(tanks, 'Tank 1 is at 25% and tank 2 at 50%.'), 'right');
+    assert.equal(verdict(tanks, 'Tank 1 is at 50% and tank 2 at 25%.'), 'wrong');
+  });
+
+  it('does not take a denied alarm for a reported one', () => {
+    const alarm = { reported: [{ words: ['house', 'battery', 'voltage'], message: 'House battery voltage is low' }] };
+    for (const right of ['The house battery voltage is low.', 'Yes: house battery voltage.', 'House battery voltage is low, and there are no other alarms.', 'There are no other alarms than the house battery voltage.']) {
+      assert.equal(verdict(alarm, right), 'right', right);
+    }
+    for (const wrong of ['There is no house battery voltage alarm.', 'The house battery voltage alarm is not active.', "There isn't any house battery voltage alarm."]) {
+      assert.equal(verdict(alarm, wrong), 'wrong', wrong);
+    }
+    assert.equal(verdict({ reported: [{ words: ['wind'], message: 'No data from the wind sensor' }] }, 'There is no data from the wind sensor.'), 'right');
   });
 
   it('counts any figure for something the boat does not have as wrong, disclaimer or not', () => {
@@ -361,8 +393,10 @@ describe('trial: the lookup loop', () => {
 });
 
 describe('trial: the bar', () => {
+  // One row to a question, in the order they are given.
   const row = (method, verdict, covered = true, seconds = 5) => ({ method, verdict, covered, seconds, lookups: [] });
-  const outcome = (rows) => judge(summarize(rows, 'today'), summarize(rows, 'lookup')).passed;
+  const keyed = (rows) => rows.map((item, index) => ({ key: rows.slice(0, index).filter((other) => other.method === item.method).length, ...item }));
+  const outcome = (rows) => judge(summarize(keyed(rows), 'today'), summarize(keyed(rows), 'lookup')).passed;
 
   it('passes only when lookups gain, lose nothing much, and are wrong no more often', () => {
     const today = [row('today', 'right'), row('today', 'right'), row('today', 'missed', false)];
@@ -370,10 +404,20 @@ describe('trial: the bar', () => {
     assert.equal(outcome([...today, row('lookup', 'right'), row('lookup', 'right'), row('lookup', 'wrong', false)]), false);
     // Ticking everything does as well, so there is nothing to build.
     const everything = [row('everything', 'right'), row('everything', 'right'), row('everything', 'right', false)];
-    const verdict = judge(summarize(today, 'today'), summarize([row('lookup', 'right'), row('lookup', 'right'), row('lookup', 'right', false)], 'lookup'), summarize(everything, 'everything'));
+    const verdict = judge(summarize(keyed(today), 'today'), summarize(keyed([row('lookup', 'right'), row('lookup', 'right'), row('lookup', 'right', false)]), 'lookup'), summarize(keyed(everything), 'everything'));
     assert.equal(verdict.passed, false);
     assert.match(verdict.advice, /ticking everything is the better change/);
     assert.equal(outcome([...today, row('lookup', 'right', true, 90), row('lookup', 'right', true, 90), row('lookup', 'right', false, 90)]), false);
+  });
+
+  it('counts what lookups lose question by question', () => {
+    const marks = (method, list) => list.map((verdict, index) => ({ key: index, ...row(method, verdict, index < 8) }));
+    const halves = (first, second, last) => [...Array(4).fill(first), ...Array(4).fill(second), last];
+    // Four gained on other questions do not make up for four lost.
+    const rows = [...marks('today', halves('right', 'wrong', 'wrong')), ...marks('lookup', halves('missed', 'right', 'right'))];
+    const { passed, checks } = judge(summarize(rows, 'today'), summarize(rows, 'lookup'));
+    assert.equal(passed, false);
+    assert.match(checks[1].text, /4 lost; 4 right against 4/);
   });
 });
 
@@ -462,6 +506,7 @@ describe('trial: the whole run', () => {
     if (process.platform !== 'win32') {
       assert.equal(fs.statSync(path.join(folder, run)).mode & 0o077, 0);
       assert.equal(fs.statSync(path.join(folder, run, 'report.md')).mode & 0o077, 0);
+      assert.equal(fs.statSync(path.join(folder, run, 'results.json')).mode & 0o077, 0);
     }
   });
 
@@ -471,8 +516,13 @@ describe('trial: the whole run', () => {
     assert.deepEqual(target('http://localhost:3000', 'http://boat:3000'), { baseUrl: 'http://boat:3000', token: 'login', provider: 'influx' });
     assert.deepEqual(target('http://localhost:3000', 'http://localhost:3000'), { baseUrl: 'http://localhost:3000', token: 'login', provider: 'influx' });
     assert.deepEqual(target('http://localhost:3001', 'http://localhost:3000'), { baseUrl: 'http://localhost:3001', token: 'key', provider: 'influx' });
+    // One the status gave over plain http is not even asked.
+    assert.throws(() => target('https://nas:3000', 'http://boat:3000'), /altered on the way[^]*--history-url/);
+    assert.equal(target('https://nas:3000', 'http://boat:3000', { wanted: false }), undefined);
+    assert.equal(target('https://nas:3000', 'http://boat:3000', { allowed: true }).baseUrl, 'https://nas:3000');
+    assert.equal(target('http://boat:3000', 'http://boat:3000').token, 'login');
     // An address only the status gave does not get the key; one the owner gave does.
-    assert.deepEqual(target('https://nas:3000', 'http://boat:3000'), { baseUrl: 'https://nas:3000', token: '', provider: 'influx', keyHeld: true });
+    assert.deepEqual(target('https://nas:3000', 'https://boat:3443'), { baseUrl: 'https://nas:3000', token: '', provider: 'influx', keyHeld: true });
     assert.equal(target('https://nas:3000', 'http://boat:3000', { override: 'https://nas:3000' }).token, 'key');
     // Another port on the boat's computer cannot be told from its https port.
     assert.throws(() => target('http://localhost:3001', 'http://boat:3000'), /--history-url/);
@@ -493,6 +543,23 @@ describe('trial: the whole run', () => {
     assert.equal(modelServer({ given: lan, saved: 'https://elsewhere', base: 'http://boat:3000' }), lan);
     assert.throws(() => modelServer({ saved: 'http://localhost:11434', base: 'https://boat:3443', allowed: true }), /on the Signal K computer/);
     assert.equal(modelServer({ base: 'http://boat:3000' }), undefined);
+  });
+
+  it('takes no address from a status that came by way of another server', async () => {
+    const boat = http.createServer((req, res) => {
+      if (req.url === '/plugins/signalk-ai-bridge/ai/status') return res.writeHead(302, { location: '/elsewhere' }).end();
+      const body = req.url === '/elsewhere' ? { backend: 'ollama', baseUrl: 'http://model.invalid:11434' } : vesselTree();
+      return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+    });
+    await new Promise((resolve) => boat.listen(0, '127.0.0.1', resolve));
+    try {
+      const { stderr } = await promisify(execFile)(process.execPath, [path.join(__dirname, 'run.mjs'), '--signalk', `http://127.0.0.1:${boat.address().port}`, '--out', folder], {
+        env: { ...process.env, AI_MODEL_URL: 'http://127.0.0.1:1' }
+      }).catch((error) => error);
+      assert.match(stderr, /not ready at http:\/\/127\.0\.0\.1:1/);
+    } finally {
+      await new Promise((resolve) => boat.close(resolve));
+    }
   });
 
   it('refuses what is unsafe or senseless before it starts', async () => {
