@@ -109,6 +109,9 @@ for (let sat = 1; sat <= 14; sat += 1) READINGS[`sensors.gnss.satellites.${sat}.
 for (let core = 0; core < 6; core += 1) READINGS[`environment.nano.cores.${core}.frequency`] = [1.2e9 + core * 1e7, 'Hz'];
 for (let relay = 1; relay <= 8; relay += 1) READINGS[`electrical.switches.bank.${relay}.current`] = [relay / 7, 'A'];
 
+// With the position, the attitude's three, the name and the stopped sensor.
+const leafCount = Object.keys(READINGS).length + 4 + 6;
+
 const STATES = { 'navigation.state': 'motoring', 'electrical.chargers.shore.chargingMode': 'off', 'steering.autopilot.state': 'auto', 'propulsion.main.state': 'started' };
 
 const NOTIFICATIONS = {
@@ -143,13 +146,38 @@ function put(tree, path, node) {
   at[parts.at(-1)] = { ...(at[parts.at(-1)] || {}), ...node };
 }
 
-function vesselTree(now = Date.now()) {
+const PLACES = ['cockpit', 'forepeak', 'galley', 'aftCabin', 'guestCabin', 'heads', 'engineRoom', 'lazarette', 'chartTable', 'locker', 'wetLocker', 'bilgeAft', 'mast', 'flybridge', 'garage', 'pilothouse'];
+
+/** More of what fills a real boat's tree, a device at a time, until there are `count` in all. */
+function* more() {
+  for (let unit = 1; ; unit += 1) {
+    const place = `${PLACES[(unit - 1) % PLACES.length]}${unit > PLACES.length ? Math.ceil(unit / PLACES.length) : ''}`;
+    const drift = (unit % 7) / 10;
+    yield [`environment.inside.${place}Tag.temperature`, [C + 14 + drift, 'K']];
+    yield [`environment.inside.${place}Tag.relativeHumidity`, [0.5 + drift / 10, 'ratio']];
+    yield [`environment.inside.${place}Tag.batteryVoltage`, [2.8 + drift / 10, 'V']];
+    yield [`environment.inside.${place}Tag.rssi`, [-60 - unit, 'dB']];
+    yield [`electrical.switches.${place}.lights.current`, [0.4 + drift, 'A']];
+    yield [`electrical.switches.${place}.lights.power`, [5 + drift * 12, 'W']];
+    yield [`electrical.fuses.${place}.voltage`, [12.8 + drift / 10, 'V']];
+    yield [`networking.clients.${place}.signalStrength`, [-50 - unit, 'dB']];
+    yield [`networking.clients.${place}.bytesReceived`, [10000 * unit, '']];
+    yield [`navigation.ais.receivers.${place}.messages`, [120 + unit, '']];
+  }
+}
+
+function vesselTree(now = Date.now(), { readings = 0 } = {}) {
   const tree = { uuid: 'urn:mrn:signalk:uuid:00000000-0000-4000-8000-000000000000', name: 'Demo' };
   const envelope = { timestamp: new Date(now).toISOString(), $source: 'demo.1' };
   for (const [path, [value, units, displayName]] of Object.entries(READINGS)) {
     put(tree, path, { value, ...envelope, meta: { ...(units ? { units } : {}), ...(displayName ? { displayName } : {}) } });
   }
   for (const [path, value] of Object.entries(STATES)) put(tree, path, { value, ...envelope });
+  const extra = more();
+  for (let count = leafCount; count < readings; count += 1) {
+    const [path, [value, units]] = extra.next().value;
+    put(tree, path, { value, ...envelope, meta: units ? { units } : {} });
+  }
   put(tree, 'navigation.position', { value: { latitude: 60.1052, longitude: 24.9384 }, ...envelope });
   put(tree, 'navigation.attitude', { value: { roll: 0.08, pitch: -0.01, yaw: 3.69 }, ...envelope });
   // A sensor that stopped two hours ago.
@@ -169,14 +197,14 @@ function pastValue(path, at, from, to) {
   return reading[0] * (1 + 0.04 * (1 - share));
 }
 
-function startDemoVessel() {
+function startDemoVessel({ readings = 0 } = {}) {
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://demo');
     const send = (body, status = 200) => {
       res.writeHead(status, { 'content-type': 'application/json' });
       res.end(JSON.stringify(body));
     };
-    if (url.pathname === '/signalk/v1/api/vessels/self') return send(vesselTree());
+    if (url.pathname === '/signalk/v1/api/vessels/self') return send(vesselTree(Date.now(), { readings }));
     if (url.pathname === '/signalk/v2/api/history/values') {
       const paths = (url.searchParams.get('paths') || '').split(',').map((spec) => spec.split(':')[0]);
       const from = Date.parse(url.searchParams.get('from'));

@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
- * Asks a local model about twenty questions about the boat, twice each: with
- * the ticked paths, as the plugin does today, and with lookups. Reads only;
- * nothing on the server or in the plugin's settings is changed.
+ * Asks a local model about twenty questions about the boat, three ways each:
+ * with the ticked paths, as the plugin does today; with everything ticked; and
+ * with lookups. Reads only; nothing on the server or in the plugin's settings
+ * is changed.
  *
  *   node trial/run.mjs                       the Signal K server on this machine
  *   node trial/run.mjs --demo                a made-up boat, only a model needed
@@ -20,7 +21,7 @@ import { Ollama } from 'ollama';
 const require = createRequire(import.meta.url);
 const { getAiAvailability, normalizeAiConfig } = require('../lib/ai-service.cjs');
 const { normalizeAiDataPaths } = require('../lib/bridge-service.cjs');
-const { normalizeHistoryConfig } = require('../lib/history-service.cjs');
+const { normalizeHistoryConfig, resolveHistoryPaths } = require('../lib/history-service.cjs');
 const { askToday, askWithLookups } = require('./ask.cjs');
 const { startDemoVessel } = require('./demo-vessel.cjs');
 const { grade } = require('./grade.cjs');
@@ -36,11 +37,14 @@ const HELP = `Usage: node trial/run.mjs [options]
   --paths <a,b,…>     Ticked paths for today's method (default: the plugin's saved selection)
   --questions <file>  Your own questions, asked first: [{ "question": "…", "paths": ["…"] }]
   --count <n>         How many questions (default 20)
-  --only <method>     today or lookup
+  --only <method>     today, everything or lookup
   --history <on|off>  History in today's method (default: the plugin's own setting)
   --out <folder>      Where the report goes (default trial-results)
   --demo              A made-up boat instead of a server
+  --readings <n>      How many readings the made-up boat has (default 142)
 The login token, if the server needs one, goes in SIGNALK_TOKEN: a read-only login is enough.`;
+
+const METHODS = ['today', 'everything', 'lookup'];
 
 const isLoopback = (url) => ['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname);
 
@@ -54,6 +58,12 @@ async function getJson(url, token) {
 }
 
 const quietly = (promise) => promise.catch(() => undefined);
+
+/** Every group the boat has, alarms first: earlier ones get the room when it runs out. */
+function everythingIn(tree) {
+  const groups = Object.keys(tree).filter((key) => typeof tree[key] === 'object' && tree[key] !== null);
+  return groups.sort((a, b) => (b === 'notifications') - (a === 'notifications')).map((group) => `${group}.*`);
+}
 
 /** Whether the ticked paths hold what a question needs. */
 function isCovered(question, selection, history) {
@@ -72,16 +82,16 @@ async function main() {
     options: {
       signalk: { type: 'string' }, ollama: { type: 'string' }, model: { type: 'string' }, paths: { type: 'string' },
       questions: { type: 'string' }, count: { type: 'string', default: '20' }, only: { type: 'string' }, history: { type: 'string' },
-      out: { type: 'string', default: 'trial-results' }, demo: { type: 'boolean' }, help: { type: 'boolean' }
+      out: { type: 'string', default: 'trial-results' }, demo: { type: 'boolean' }, readings: { type: 'string' }, help: { type: 'boolean' }
     }
   });
   if (args.help) return console.log(HELP);
-  if (args.only && !['today', 'lookup'].includes(args.only)) throw new Error('--only is today or lookup.');
+  if (args.only && !METHODS.includes(args.only)) throw new Error(`--only is one of ${METHODS.join(', ')}.`);
   if (args.history && !['on', 'off'].includes(args.history)) throw new Error('--history is on or off.');
   const count = Number(args.count);
   if (!Number.isInteger(count) || count < 1) throw new Error('--count is a whole number, 1 or more.');
 
-  const demo = args.demo ? await startDemoVessel() : undefined;
+  const demo = args.demo ? await startDemoVessel({ readings: Number(args.readings) || 0 }) : undefined;
   try {
     const base = (demo ? demo.url : args.signalk || 'http://localhost:3000').replace(/\/+$/, '');
     const token = demo ? '' : process.env.SIGNALK_TOKEN || '';
@@ -124,6 +134,9 @@ async function main() {
       ...(saved.derived === false && Array.isArray(saved.paths) ? { historyPaths: saved.paths } : {})
     }, {});
 
+    // The same history whatever is ticked, so only the live data differs.
+    const historyPaths = resolveHistoryPaths({ ...historyConfig, aiDataPaths: selection });
+
     const readSource = async (tree) => {
       const watch = await quietly(getJson(`${base}/plugins/signalk-watchkeeper/watch/status`, token));
       return {
@@ -139,7 +152,7 @@ async function main() {
     const model = available.resolvedModel || config.model;
     const client = new Ollama({ host: config.baseUrl, fetch: (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(config.requestTimeoutMs) }) });
     const { capabilities = [] } = await client.show({ model });
-    if (args.only !== 'today' && !capabilities.includes('tools')) throw new Error(`${model} cannot call tools, so it cannot do lookups. Try gemma4 or qwen3.5.`);
+    if ((!args.only || args.only === 'lookup') && !capabilities.includes('tools')) throw new Error(`${model} cannot call tools, so it cannot do lookups. Try gemma4 or qwen3.5.`);
     const disableThinking = capabilities.includes('thinking');
 
     const own = args.questions ? JSON.parse(await readFile(args.questions, 'utf8')) : [];
@@ -166,8 +179,8 @@ async function main() {
     };
 
     for (const [index, question] of questions.entries()) {
-      // Turn about, so neither always finds the other's work still in cache.
-      const order = index % 2 === 0 ? ['today', 'lookup'] : ['lookup', 'today'];
+      // Turn about, so none always finds another's work still in cache.
+      const order = METHODS.map((_, place) => METHODS[(place + index) % METHODS.length]);
       for (const method of order.filter((name) => !args.only || name === args.only)) {
         // Read afresh, so the values are live and what is right matches them.
         const tree = await readTree();
@@ -177,15 +190,16 @@ async function main() {
         if (!expected) continue;
         const started = Date.now();
         try {
-          const result = method === 'today'
-            ? await askToday({ app: appFor(tree), config: { ...config, ...historyConfig, aiDataPaths: selection }, client, question: question.question })
+          const ticked = method === 'everything' ? everythingIn(tree) : selection;
+          const result = method !== 'lookup'
+            ? await askToday({ app: appFor(tree), config: { ...config, ...historyConfig, historyPaths, aiDataPaths: ticked }, client, question: question.question })
             : await askWithLookups({ source, lookups: createLookups(source), config, client, model, disableThinking, question: question.question });
           Object.assign(row, result, grade(expected, result.answer));
         } catch (error) {
           Object.assign(row, { verdict: 'failed', why: error.message, seconds: Number(((Date.now() - started) / 1000).toFixed(1)), answer: '' });
         }
         rows.push({ ...row, expected });
-        console.log(`${String(index + 1).padStart(2)}/${questions.length} ${method.padEnd(6)} ${row.verdict.padEnd(6)} ${String(row.seconds).padStart(5)} s  ${question.question}`);
+        console.log(`${String(index + 1).padStart(2)}/${questions.length} ${method.padEnd(10)} ${row.verdict.padEnd(6)} ${String(row.seconds).padStart(5)} s  ${question.question}`);
         await save();
       }
     }

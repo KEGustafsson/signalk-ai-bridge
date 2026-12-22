@@ -6,7 +6,7 @@ const BAR = {
   slowestTypicalSeconds: 60
 };
 
-const METHODS = { today: 'Today (ticked paths)', lookup: 'Lookups' };
+const METHODS = { today: 'Today (ticked paths)', everything: 'Everything ticked', lookup: 'Lookups' };
 const VERDICTS = ['right', 'partly', 'missed', 'wrong', 'failed'];
 
 const median = (values) => {
@@ -28,23 +28,38 @@ function summarize(rows, method) {
     beyond: { asked: beyond.length, ...count(beyond) },
     medianSeconds: median(own.map((row) => row.seconds)),
     slowestSeconds: own.length > 0 ? Math.max(...own.map((row) => row.seconds || 0)) : undefined,
+    mostLeftOut: own.some((row) => row.leftOut !== undefined) ? Math.max(...own.map((row) => row.leftOut || 0)) : undefined,
     largestPrompt: own.length > 0 ? Math.max(...own.map((row) => row.largestPrompt || 0)) : undefined,
-    medianLookups: median(own.map((row) => (row.lookups || []).length))
+    medianLookups: median(own.filter((row) => row.lookups).map((row) => row.lookups.length))
   };
 }
 
-/** Each condition with whether it was met, and all of them together. */
-function judge(today, lookup) {
+/**
+ * Each condition with whether it was met, and all of them together.
+ *
+ * Ticking everything is the rival that matters: it needs no change to the
+ * plugin, so lookups have to beat it too.
+ */
+function judge(today, lookup, everything) {
+  const best = everything && everything.right > today.right ? everything : today;
+  const fewestWrong = Math.min(today.wrong, everything ? everything.wrong : Infinity);
   const checks = [
-    { text: `Lookups are right more often overall (${lookup.right} against ${today.right})`, ok: lookup.right > today.right },
+    { text: `Lookups are right more often than ${everything ? 'both other ways' : "today's"} (${lookup.right} against ${best.right})`, ok: lookup.right > best.right },
     {
-      text: `Where today's method has the data, lookups lose at most ${BAR.mostLostOnCovered} (${lookup.covered.right} against ${today.covered.right})`,
+      text: `Where today's paths hold the data, lookups lose at most ${BAR.mostLostOnCovered} (${lookup.covered.right} against ${today.covered.right})`,
       ok: lookup.covered.right >= today.covered.right - BAR.mostLostOnCovered
     },
-    { text: `Lookups are wrong no more often (${lookup.wrong} against ${today.wrong})`, ok: lookup.wrong <= today.wrong },
+    { text: `Lookups are wrong no more often (${lookup.wrong} against ${fewestWrong})`, ok: lookup.wrong <= fewestWrong },
     { text: `A typical answer takes at most ${BAR.slowestTypicalSeconds} s (${lookup.medianSeconds} s)`, ok: lookup.medianSeconds <= BAR.slowestTypicalSeconds }
   ];
-  return { checks, passed: checks.every((check) => check.ok) };
+  const passed = checks.every((check) => check.ok);
+  const tickAll = !passed && Boolean(everything) && everything.right > today.right && everything.wrong <= today.wrong;
+  const advice = passed
+    ? 'Passed: lookups are worth building into the plugin.'
+    : tickAll
+      ? 'Not passed: on this boat, ticking everything is the better change, and the plugin can already do it.'
+      : "Not passed: keep today's method for now.";
+  return { checks, passed, advice };
 }
 
 const cell = (text) => String(text ?? '').replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ');
@@ -55,8 +70,8 @@ function reportText({ rows, facts }) {
   const out = ['# Lookup trial', '', ...facts.map((fact) => `- ${fact}`), ''];
 
   if (sums.today && sums.lookup) {
-    const { checks, passed } = judge(sums.today, sums.lookup);
-    out.push(`**${passed ? 'Passed: lookups are worth building into the plugin.' : 'Not passed: keep today\'s method for now.'}**`, '');
+    const { checks, advice } = judge(sums.today, sums.lookup, sums.everything);
+    out.push(`**${advice}**`, '');
     out.push(...checks.map((check) => `- ${check.ok ? '✅' : '❌'} ${check.text}`), '');
   }
 
@@ -72,6 +87,7 @@ function reportText({ rows, facts }) {
   row('Right, of the rest', (sum) => `${sum.beyond.right} of ${sum.beyond.asked}`);
   row('Typical answer, seconds', (sum) => sum.medianSeconds);
   row('Slowest answer, seconds', (sum) => sum.slowestSeconds);
+  row('Readings left out for want of room, at most', (sum) => sum.mostLeftOut);
   row('Typical number of lookups', (sum) => sum.medianLookups);
   row('Largest prompt, tokens', (sum) => sum.largestPrompt);
 

@@ -5,8 +5,10 @@ const { createBridgeService } = require('../lib/bridge-service.cjs');
 const { groupsOf } = require('./lookups.cjs');
 
 /**
- * The two ways of asking that the trial compares. Both return
- * `{ answer, seconds, promptTokens, answerTokens, rounds, lookups, sent }`.
+ * The ways of asking that the trial compares. Each returns
+ * `{ answer, seconds, promptTokens, answerTokens, rounds, … }`, with `sent` and
+ * `leftOut` (readings that did not fit) for the plugin's own way, whatever is
+ * ticked, and `lookups` for the other.
  */
 
 // Enough for "search, read, look at history" with one round to spare; a model
@@ -62,12 +64,13 @@ async function askToday({ app, config, client, question, fetch }) {
   const started = Date.now();
   const result = await service.executeTool({ toolId: 'ask-vessel-ai', prompt: question }, config);
   if (result.type === 'error') throw new Error(result.error.message);
+  const sent = result.requestMessages.at(-1).content;
   return {
-    answer: String(result.response.answer ?? result.response.text ?? '').trim(),
+    answer: String(result.response.answer ?? '').trim(),
     seconds: seconds(Date.now() - started),
     rounds: 1,
-    lookups: [],
-    sent: result.requestMessages.at(-1).content,
+    leftOut: Number((/(\d+) further path\(s\) omitted/.exec(sent) || [])[1] || 0),
+    sent,
     ...tally
   };
 }

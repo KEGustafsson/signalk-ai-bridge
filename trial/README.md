@@ -4,9 +4,12 @@ Should Ask AI let the model look things up, instead of sending it the paths you
 ticked? This trial answers that on your own boat, with your own model, before
 anything in the plugin is changed.
 
-It asks about twenty questions, each in two ways:
+It asks about twenty questions, each in three ways:
 
 - **Today:** the plugin's own code, with your saved path selection and settings.
+- **Everything ticked:** the same code with every path selected. It needs no
+  change to the plugin, so it is what lookups have to beat. What does not fit in
+  the context window is left out.
 - **Lookups:** the model starts with almost nothing and calls five read-only
   lookups: find readings by everyday words, read values, history, active alarms,
   and what Watchkeeper finds unusual.
@@ -47,7 +50,8 @@ node trial/run.mjs
 ```
 
 From another computer, add `--signalk http://<address>:3000`. To see it work
-without a boat, use `--demo`: it needs only the model.
+without a boat, use `--demo`: it needs only the model. `--readings 600` makes the
+made-up boat as large as yours.
 
 Leave the plugin alone while it runs, so that the two do not wait for each other
 on the GPU. The report is rewritten after every answer, so stopping early keeps
@@ -59,7 +63,7 @@ what is done.
 | `--count 30` | How many questions, 20 by default |
 | `--paths a,b` | Ticked paths to use for today's method instead of the saved ones |
 | `--history on` / `off` | History in today's method, whatever the plugin is set to |
-| `--only lookup` / `today` | One method alone |
+| `--only lookup` | One method alone: `today`, `everything` or `lookup` |
 | `--ollama <url>`, `--model <name>` | Instead of the plugin's own settings |
 
 Your own questions are the most telling ones. Each names the paths whose values
@@ -92,16 +96,19 @@ right. "Ticked?" says whether today's method had the data at all.
 
 Lookups pass, and are worth building in, when all four hold:
 
-1. they are right more often overall;
-2. where today's method has the data, they lose at most one question;
-3. they are wrong no more often;
+1. they are right more often than both other ways;
+2. where today's paths hold the data, they lose at most one question;
+3. they are wrong no more often than either;
 4. a typical answer takes at most 60 seconds.
+
+If they do not, and ticking everything beats today's selection, the report says
+so: that is a change you can make in the panel now.
 
 ## What it cannot tell
 
 - One run is about twenty answers. A difference of one or two can be chance.
-- The plugin does not report its **Instructions to the model** setting, so both
-  methods run with the default ones.
+- The plugin does not report its **Instructions to the model** setting, so all
+  three run with the default ones.
 - The lookups also give values in friendlier units (bar, litres, %) than today's
   method. That is part of what is being tried, not of looking things up.
 - Speed is only meaningful on the computer that would answer aboard.

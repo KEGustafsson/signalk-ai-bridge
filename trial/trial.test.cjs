@@ -32,6 +32,11 @@ describe('trial: the vessel as the lookups see it', () => {
     assert.equal(leaf(tree, 'navigation.position').text, '60.1052, 24.9384');
   });
 
+  it('has a made-up boat as large as asked for', () => {
+    assert.equal(leavesOf(vesselTree()).length, 142);
+    assert.equal(leavesOf(vesselTree(Date.now(), { readings: 450 })).length, 450);
+  });
+
   it('marks a reading that stopped, and leaves alarms to alarmsOf', () => {
     const tree = vesselTree();
     assert.match(leaf(tree, 'environment.inside.forepeak.temperature').text, /13\.2 °C \(stale: last update 2 h ago\)/);
@@ -213,6 +218,11 @@ describe('trial: the bar', () => {
     const today = [row('today', 'right'), row('today', 'right'), row('today', 'missed', false)];
     assert.equal(outcome([...today, row('lookup', 'right'), row('lookup', 'right'), row('lookup', 'right', false)]), true);
     assert.equal(outcome([...today, row('lookup', 'right'), row('lookup', 'right'), row('lookup', 'wrong', false)]), false);
+    // Ticking everything does as well, so there is nothing to build.
+    const everything = [row('everything', 'right'), row('everything', 'right'), row('everything', 'right', false)];
+    const verdict = judge(summarize(today, 'today'), summarize([row('lookup', 'right'), row('lookup', 'right'), row('lookup', 'right', false)], 'lookup'), summarize(everything, 'everything'));
+    assert.equal(verdict.passed, false);
+    assert.match(verdict.advice, /ticking everything is the better change/);
     assert.equal(outcome([...today, row('lookup', 'right', true, 90), row('lookup', 'right', true, 90), row('lookup', 'right', false, 90)]), false);
   });
 });
@@ -238,15 +248,16 @@ describe('trial: the whole run', () => {
     fs.rmSync(folder, { recursive: true, force: true });
   });
 
-  it('asks both ways and writes a report', async () => {
+  it('asks every way and writes a report', async () => {
     const url = `http://127.0.0.1:${ollama.address().port}`;
-    const { stdout } = await promisify(execFile)(process.execPath, [path.join(__dirname, 'run.mjs'), '--demo', '--ollama', url, '--count', '6', '--out', folder]);
+    const { stdout } = await promisify(execFile)(process.execPath, [path.join(__dirname, 'run.mjs'), '--demo', '--readings', '600', '--ollama', url, '--count', '6', '--out', folder]);
     assert.match(stdout, /Not passed/);
     const [run] = fs.readdirSync(folder);
     const report = fs.readFileSync(path.join(folder, run, 'report.md'), 'utf8');
-    assert.match(report, /\| Questions \| 6 \| 6 \|/);
+    assert.match(report, /\| Questions \| 6 \| 6 \| 6 \|/);
+    assert.match(report, /Readings left out for want of room, at most \| 0 \| [1-9]\d* \| – \|/);
     const { rows } = JSON.parse(fs.readFileSync(path.join(folder, run, 'results.json'), 'utf8'));
-    assert.equal(rows.length, 12);
+    assert.equal(rows.length, 18);
     assert.equal(rows.some((item) => item.verdict === 'failed'), false);
   });
 });
