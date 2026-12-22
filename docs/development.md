@@ -44,6 +44,14 @@ To build the packaged web UI:
 npm run build
 ```
 
+## Lookup trial
+
+[`trial/`](https://github.com/KEGustafsson/signalk-ai-bridge/tree/main/trial)
+compares today's Ask AI, which sends the ticked paths, with ticking everything
+and with a model that looks up what it needs. It reads a live boat, or a made-up one with `--demo`, changes
+nothing, and is not part of the published package. Its tests run with
+`npm run test`.
+
 ## Continuous Integration
 
 Two workflows run on pull requests and pushes:

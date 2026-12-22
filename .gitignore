@@ -11,3 +11,6 @@ npm-debug.log*
 ollama_data/
 trtllm_models/
 trtllm_engines/
+
+# Lookup trial reports: they hold the vessel's own data
+trial-results/
