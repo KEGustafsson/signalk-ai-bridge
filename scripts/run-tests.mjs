@@ -58,8 +58,8 @@ async function findCompiledTests() {
     .sort((left, right) => left.localeCompare(right));
 }
 
-async function findStandaloneTests() {
-  const standaloneTestDir = path.join(projectRoot, 'test');
+async function findStandaloneTests(folder) {
+  const standaloneTestDir = path.join(projectRoot, folder);
 
   try {
     const entries = await readdir(standaloneTestDir, { withFileTypes: true });
@@ -89,11 +89,13 @@ async function main() {
       await runNode([tscBin, '-p', 'tsconfig.test.json']);
     }
 
-    const [compiledTests, standaloneTests] = await Promise.all([
+    // trial/ is in the repository only, not in the published package.
+    const [compiledTests, standaloneTests, trialTests] = await Promise.all([
       tscBin ? findCompiledTests() : [],
-      findStandaloneTests()
+      findStandaloneTests('test'),
+      findStandaloneTests('trial')
     ]);
-    const testFiles = [...compiledTests, ...standaloneTests];
+    const testFiles = [...compiledTests, ...standaloneTests, ...trialTests];
 
     if (testFiles.length === 0) {
       throw new Error(`No test files found in ${tmpTestsDir} or ${path.join(projectRoot, 'test')}`);

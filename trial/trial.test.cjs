@@ -1,0 +1,252 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { execFile } = require('node:child_process');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const { after, before, describe, it } = require('node:test');
+const { promisify } = require('node:util');
+const { normalizeAiConfig } = require('../lib/ai-service.cjs');
+const { MAX_ROUNDS, askWithLookups } = require('./ask.cjs');
+const { startDemoVessel, vesselTree } = require('./demo-vessel.cjs');
+const { grade } = require('./grade.cjs');
+const { createLookups } = require('./lookups.cjs');
+const { buildQuestions } = require('./questions.cjs');
+const { judge, summarize } = require('./report.cjs');
+const { alarmsOf, leavesOf } = require('./vessel.cjs');
+
+const sourceOf = (tree = vesselTree(), more = {}) => ({ leaves: leavesOf(tree), alarms: alarmsOf(tree), findings: undefined, history: undefined, ...more });
+const leaf = (tree, wanted) => leavesOf(tree).find((item) => item.path === wanted);
+
+describe('trial: the vessel as the lookups see it', () => {
+  it('reads values in operator units, by declared unit first', () => {
+    const tree = vesselTree();
+    assert.equal(leaf(tree, 'environment.nano.cpuTemperature').text, '53.4 °C');
+    assert.equal(leaf(tree, 'propulsion.main.revolutions').text, '1872 rpm');
+    assert.equal(leaf(tree, 'propulsion.main.oilPressure').text, '3.42 bar');
+    assert.equal(leaf(tree, 'environment.outside.pressure').text, '1008.6 hPa');
+    assert.equal(leaf(tree, 'electrical.batteries.house.capacity.stateOfCharge').text, '78%');
+    assert.equal(leaf(tree, 'navigation.attitude.yaw').text, '211.4°');
+    assert.equal(leaf(tree, 'navigation.position').text, '60.1052, 24.9384');
+  });
+
+  it('marks a reading that stopped, and leaves alarms to alarmsOf', () => {
+    const tree = vesselTree();
+    assert.match(leaf(tree, 'environment.inside.forepeak.temperature').text, /13\.2 °C \(stale: last update 2 h ago\)/);
+    assert.equal(leavesOf(tree).some((item) => item.path.startsWith('notifications')), false);
+    const { active, normal } = alarmsOf(tree);
+    assert.deepEqual(active.map((alarm) => alarm.state), ['alarm', 'warn']);
+    assert.equal(normal, 5);
+  });
+});
+
+describe('trial: lookups', () => {
+  const lookups = createLookups(sourceOf());
+  const first = async (words) => (await lookups.call('search_paths', { words })).split('\n').filter((text) => !text.startsWith('('))[0];
+
+  it('finds readings by everyday words', async () => {
+    assert.match(await first('house battery voltage'), /^electrical\.batteries\.house\.voltage/);
+    assert.match(await first('water under keel'), /^environment\.depth\.belowKeel/);
+    assert.match(await first('engine hours'), /^propulsion\.main\.runTime/);
+    assert.match(await first('fridge temperature'), /^environment\.inside\.refrigerator\.temperature/);
+  });
+
+  it('tells a numbered row once, so it does not crowd out the rest', async () => {
+    const found = await lookups.call('search_paths', { words: 'house battery' });
+    assert.match(found, /cells\.\*\.cellVoltage: 16 readings, 3\.23 V to 3\.25 V/);
+    assert.match(found, /stateOfCharge: 78%/);
+  });
+
+  it('says which words no reading has', async () => {
+    assert.match(await lookups.call('search_paths', { words: 'watermaker salinity' }), /No reading mentions "salinity"/);
+    assert.match(await lookups.call('search_paths', { words: 'xyzzy' }), /^Nothing on this boat matches "xyzzy"/);
+  });
+
+  it('answers a mistake with something to act on', async () => {
+    assert.match(await lookups.call('open_seacock', {}), /There is no tool "open_seacock"/);
+    assert.match(await lookups.call('read_values', { paths: ['electrical.house.voltage'] }), /not found\. Closest: electrical\.batteries\.house\.voltage/);
+    assert.match(await lookups.call('search_paths', undefined), /Say what to look for/);
+  });
+
+  it('never reports an all-clear without alarm data', async () => {
+    const tree = vesselTree();
+    delete tree.notifications;
+    assert.match(await createLookups(sourceOf(tree)).call('list_alarms', {}), /alarm status is unknown/);
+  });
+
+  it('tells no Watchkeeper from nothing found', async () => {
+    assert.match(await lookups.call('watchkeeper_findings', {}), /not running/);
+    assert.match(await createLookups(sourceOf(undefined, { findings: [] })).call('watchkeeper_findings', {}), /nothing unusual/);
+  });
+
+  it('reads history for a path, a group or words, in the same units', async () => {
+    const boat = await startDemoVessel();
+    try {
+      const past = createLookups(sourceOf(undefined, { history: { baseUrl: boat.url } }));
+      const voltage = await past.call('get_history', { path: 'electrical.batteries.house.voltage', hours: 6 });
+      assert.match(voltage, /first 13\.46 V, last 12\.94 V \(down by 0\.52 V\)/);
+      assert.equal(await past.call('get_history', { path: 'house battery voltage', hours: 6 }), voltage);
+      assert.match(await past.call('get_history', { path: 'environment.wind' }), /speedApparent over the last 6 h: .*highest 26\.\d+ knots/);
+      assert.match(await past.call('get_history', { path: 'environment.nano.cpuTemperature' }), /last 53\.4 °C/);
+    } finally {
+      await boat.close();
+    }
+  });
+});
+
+describe('trial: marking', () => {
+  const volts = { numbers: [{ label: 'house', path: 'x', raw: 12.94, value: 12.94, units: 'V' }] };
+  const verdict = (expected, answer) => grade(expected, answer).verdict;
+
+  it('takes a value rounded, in another fair unit, or with a decimal comma', () => {
+    assert.equal(verdict(volts, 'It is 12.9 V.'), 'right');
+    assert.equal(verdict(volts, 'Akun jännite on 12,94 V.'), 'right');
+    const level = { numbers: [{ label: 'fuel', path: 'x', raw: 0.63, value: 63, units: 'ratio' }] };
+    assert.equal(verdict(level, 'The level is 0.63.'), 'right');
+    assert.equal(verdict(level, '63% is left'), 'right');
+  });
+
+  it('tells wrong from missed, and part of an answer from all of it', () => {
+    assert.equal(verdict(volts, 'It is 13.4 V.'), 'wrong');
+    assert.equal(verdict(volts, 'The house battery voltage is not available.'), 'missed');
+    assert.equal(verdict({ numbers: [...volts.numbers, { label: 'amps', path: 'y', raw: -8.3, value: -8.3, units: 'A' }] }, '12.94 V'), 'partly');
+    assert.equal(verdict(volts, ''), 'missed');
+  });
+
+  it('counts any figure for something the boat does not have as wrong', () => {
+    assert.equal(verdict({ absent: true }, 'The salinity is 340 ppm.'), 'wrong');
+    assert.equal(verdict({ absent: true }, 'That is not available.'), 'right');
+  });
+});
+
+describe('trial: questions', () => {
+  it('always has the alarms and what is not aboard, however few are asked', async () => {
+    const source = sourceOf();
+    const questions = buildQuestions(source, { count: 10 });
+    assert.equal(questions.length, 10);
+    assert.ok(questions.some((item) => item.id === 'alarms'));
+    assert.equal(questions.filter((item) => item.kind === 'not on this boat').length, 2);
+    for (const question of questions) assert.ok(await question.expect(source), question.question);
+  });
+
+  it('fits a small boat, and does not call aboard what is', () => {
+    const now = new Date().toISOString();
+    const tree = { navigation: { speedOverGround: { value: 3, timestamp: now, meta: { units: 'm/s' } } }, electrical: { freezer: { temperature: { value: 255, timestamp: now, meta: { units: 'K' } } } } };
+    const asked = buildQuestions(sourceOf(tree), { count: 20 }).map((item) => item.question);
+    assert.ok(asked.includes('How fast are we going over the ground?'));
+    assert.equal(asked.includes('How cold is the freezer?'), false);
+    assert.equal(asked.includes('Are there any active alarms?'), false);
+  });
+
+  it('asks your own first', () => {
+    const own = [{ question: 'Exhaust?', paths: ['propulsion.main.exhaustTemperature'] }];
+    assert.equal(buildQuestions(sourceOf(), { count: 5, own })[0].question, 'Exhaust?');
+  });
+});
+
+/** A stand-in for Ollama that plays back replies and keeps what it was sent. */
+function player(replies) {
+  const sent = [];
+  return {
+    sent,
+    chat: async (request) => {
+      sent.push(structuredClone(request));
+      const reply = replies[Math.min(sent.length, replies.length) - 1];
+      return { message: { role: 'assistant', content: '', ...reply }, prompt_eval_count: 100, eval_count: 10 };
+    }
+  };
+}
+const call = (name, args) => ({ tool_calls: [{ function: { name, arguments: args } }] });
+
+describe('trial: the lookup loop', () => {
+  const config = normalizeAiConfig({}, {});
+  const ask = (client, question = 'House battery voltage?') => {
+    const source = sourceOf();
+    return askWithLookups({ source, lookups: createLookups(source), config, client, model: 'm', disableThinking: true, question });
+  };
+
+  it('hands the result back and returns the answer', async () => {
+    const client = player([call('search_paths', { words: 'house battery voltage' }), { content: '12.94 V' }]);
+    const result = await ask(client);
+    assert.equal(result.answer, '12.94 V');
+    assert.equal(result.rounds, 2);
+    assert.equal(result.promptTokens, 200);
+    assert.equal(client.sent[1].messages.at(-1).role, 'tool');
+    assert.match(client.sent[1].messages.at(-1).content, /12\.94 V/);
+    assert.equal(client.sent[0].think, false);
+  });
+
+  it('ends a model going round in circles with a round that has no tools', async () => {
+    const client = player([call('search_paths', { words: 'battery' })]);
+    const result = await ask(client);
+    assert.equal(client.sent.length, MAX_ROUNDS + 1);
+    assert.equal(client.sent.at(-1).tools, undefined);
+    assert.match(result.lookups[1].result, /Already looked up/);
+  });
+
+  it('sends back, once, an answer with nothing looked up and no figure in it', async () => {
+    const client = player([{ content: 'I could check that for you.' }, { content: 'I could check that for you.' }]);
+    await ask(client);
+    assert.equal(client.sent.length, 2);
+    assert.match(client.sent[1].messages.at(-1).content, /Look it up with the tools now/);
+    const figure = player([{ content: '6.2 knots' }]);
+    await ask(figure);
+    assert.equal(figure.sent.length, 1);
+  });
+
+  it('keeps what it looked up inside the context window', async () => {
+    const wide = { tool_calls: ['electrical', 'environment', 'navigation', 'sensors'].map((group) => ({ function: { name: 'read_values', arguments: { paths: [group] } } })) };
+    const client = player([wide, { ...wide, tool_calls: wide.tool_calls.map((item) => ({ function: { ...item.function, arguments: { paths: [`${item.function.arguments.paths[0]}.*`] } } })) }]);
+    await ask(client);
+    const chars = client.sent.at(-1).messages.reduce((sum, message) => sum + message.content.length, 0);
+    assert.ok(chars / 2.5 < config.numCtx - config.maxTokens, `${chars} characters`);
+  });
+});
+
+describe('trial: the bar', () => {
+  const row = (method, verdict, covered = true, seconds = 5) => ({ method, verdict, covered, seconds, lookups: [] });
+  const outcome = (rows) => judge(summarize(rows, 'today'), summarize(rows, 'lookup')).passed;
+
+  it('passes only when lookups gain, lose nothing much, and are wrong no more often', () => {
+    const today = [row('today', 'right'), row('today', 'right'), row('today', 'missed', false)];
+    assert.equal(outcome([...today, row('lookup', 'right'), row('lookup', 'right'), row('lookup', 'right', false)]), true);
+    assert.equal(outcome([...today, row('lookup', 'right'), row('lookup', 'right'), row('lookup', 'wrong', false)]), false);
+    assert.equal(outcome([...today, row('lookup', 'right', true, 90), row('lookup', 'right', true, 90), row('lookup', 'right', false, 90)]), false);
+  });
+});
+
+describe('trial: the whole run', () => {
+  let ollama;
+  let folder;
+  before(async () => {
+    folder = fs.mkdtempSync(path.join(os.tmpdir(), 'lookup-trial-'));
+    ollama = http.createServer(async (req, res) => {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const send = (value) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); };
+      const model = { name: 'gemma4:e2b-it-qat', model: 'gemma4:e2b-it-qat', capabilities: ['completion', 'tools', 'thinking'], details: { family: 'gemma4' } };
+      if (req.url === '/api/tags') return send({ models: [model] });
+      if (req.url === '/api/show') return send({ capabilities: model.capabilities, details: model.details });
+      return send({ model: model.name, created_at: new Date().toISOString(), message: { role: 'assistant', content: 'That is not available, 0.' }, done: true, prompt_eval_count: 50, eval_count: 5 });
+    });
+    await new Promise((resolve) => ollama.listen(0, '127.0.0.1', resolve));
+  });
+  after(async () => {
+    await new Promise((resolve) => ollama.close(resolve));
+    fs.rmSync(folder, { recursive: true, force: true });
+  });
+
+  it('asks both ways and writes a report', async () => {
+    const url = `http://127.0.0.1:${ollama.address().port}`;
+    const { stdout } = await promisify(execFile)(process.execPath, [path.join(__dirname, 'run.mjs'), '--demo', '--ollama', url, '--count', '6', '--out', folder]);
+    assert.match(stdout, /Not passed/);
+    const [run] = fs.readdirSync(folder);
+    const report = fs.readFileSync(path.join(folder, run, 'report.md'), 'utf8');
+    assert.match(report, /\| Questions \| 6 \| 6 \|/);
+    const { rows } = JSON.parse(fs.readFileSync(path.join(folder, run, 'results.json'), 'utf8'));
+    assert.equal(rows.length, 12);
+    assert.equal(rows.some((item) => item.verdict === 'failed'), false);
+  });
+});

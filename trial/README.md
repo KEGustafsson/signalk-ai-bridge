@@ -1,0 +1,107 @@
+# Lookup trial
+
+Should Ask AI let the model look things up, instead of sending it the paths you
+ticked? This trial answers that on your own boat, with your own model, before
+anything in the plugin is changed.
+
+It asks about twenty questions, each in two ways:
+
+- **Today:** the plugin's own code, with your saved path selection and settings.
+- **Lookups:** the model starts with almost nothing and calls five read-only
+  lookups: find readings by everyday words, read values, history, active alarms,
+  and what Watchkeeper finds unusual.
+
+The right answers are worked out from the boat's live data just before each
+question. The questions fit the boat: what it has no reading for is not asked,
+except for two about things it does not have, where the only right answer is
+"not available".
+
+The trial only reads. It changes nothing on the server or in the plugin's
+settings, and it is not part of the published package.
+
+## Run it
+
+You need Node.js 22.12 or later and Ollama with a model that can call tools, such
+as the `gemma4:e2b-it-qat` the plugin already uses. Run it on the Signal K
+machine, or on any computer that reaches both Signal K and Ollama.
+
+```bash
+git clone https://github.com/KEGustafsson/signalk-ai-bridge.git
+```
+
+```bash
+cd signalk-ai-bridge && npm install --omit=dev
+```
+
+If Signal K security is on, it needs a login; read-only is enough. This makes a
+token that lasts a day for the user `reader` and keeps it off the screen:
+
+```bash
+export SIGNALK_TOKEN="$(signalk-generate-token -u reader -e 1d -s ~/.signalk/security.json)"
+```
+
+Then, on the Signal K machine:
+
+```bash
+node trial/run.mjs
+```
+
+From another computer, add `--signalk http://<address>:3000`. To see it work
+without a boat, use `--demo`: it needs only the model.
+
+Leave the plugin alone while it runs, so that the two do not wait for each other
+on the GPU. The report is rewritten after every answer, so stopping early keeps
+what is done.
+
+| Option | |
+| --- | --- |
+| `--questions my.json` | Your own questions, asked first (see below) |
+| `--count 30` | How many questions, 20 by default |
+| `--paths a,b` | Ticked paths to use for today's method instead of the saved ones |
+| `--history on` / `off` | History in today's method, whatever the plugin is set to |
+| `--only lookup` / `today` | One method alone |
+| `--ollama <url>`, `--model <name>` | Instead of the plugin's own settings |
+
+Your own questions are the most telling ones. Each names the paths whose values
+the answer should hold, or says that the boat has no such thing:
+
+```json
+[
+  { "question": "How warm is the engine room?", "paths": ["environment.inside.engineRoom.temperature"] },
+  { "question": "How much LPG is left?", "absent": true }
+]
+```
+
+## Read the result
+
+The report goes to `trial-results/<time>/report.md`, with the raw answers in
+`results.json` beside it. **It holds your boat's data, its position included**, so
+look before you share it. The folder is not committed.
+
+Each answer is marked:
+
+| | |
+| --- | --- |
+| right | Everything asked for is there |
+| partly | Some of it is |
+| missed | It said "not available", but the boat has it |
+| **wrong** | It said something else: the one that could mislead you |
+
+The marking is automatic and can misread an answer, so read the ones not marked
+right. "Ticked?" says whether today's method had the data at all.
+
+Lookups pass, and are worth building in, when all four hold:
+
+1. they are right more often overall;
+2. where today's method has the data, they lose at most one question;
+3. they are wrong no more often;
+4. a typical answer takes at most 60 seconds.
+
+## What it cannot tell
+
+- One run is about twenty answers. A difference of one or two can be chance.
+- The plugin does not report its **Instructions to the model** setting, so both
+  methods run with the default ones.
+- The lookups also give values in friendlier units (bar, litres, %) than today's
+  method. That is part of what is being tried, not of looking things up.
+- Speed is only meaningful on the computer that would answer aboard.

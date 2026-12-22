@@ -1,0 +1,107 @@
+'use strict';
+
+/** What the trial has to show before the plugin is changed. Set before any result was seen. */
+const BAR = {
+  mostLostOnCovered: 1,
+  slowestTypicalSeconds: 60
+};
+
+const METHODS = { today: 'Today (ticked paths)', lookup: 'Lookups' };
+const VERDICTS = ['right', 'partly', 'missed', 'wrong', 'failed'];
+
+const median = (values) => {
+  const sorted = values.filter(Number.isFinite).sort((a, b) => a - b);
+  if (sorted.length === 0) return undefined;
+  const middle = Math.floor(sorted.length / 2);
+  return Number((sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2).toFixed(1));
+};
+
+function summarize(rows, method) {
+  const own = rows.filter((row) => row.method === method);
+  const count = (list) => Object.fromEntries(VERDICTS.map((verdict) => [verdict, list.filter((row) => row.verdict === verdict).length]));
+  const covered = own.filter((row) => row.covered);
+  const beyond = own.filter((row) => !row.covered);
+  return {
+    asked: own.length,
+    ...count(own),
+    covered: { asked: covered.length, ...count(covered) },
+    beyond: { asked: beyond.length, ...count(beyond) },
+    medianSeconds: median(own.map((row) => row.seconds)),
+    slowestSeconds: own.length > 0 ? Math.max(...own.map((row) => row.seconds || 0)) : undefined,
+    largestPrompt: own.length > 0 ? Math.max(...own.map((row) => row.largestPrompt || 0)) : undefined,
+    medianLookups: median(own.map((row) => (row.lookups || []).length))
+  };
+}
+
+/** Each condition with whether it was met, and all of them together. */
+function judge(today, lookup) {
+  const checks = [
+    { text: `Lookups are right more often overall (${lookup.right} against ${today.right})`, ok: lookup.right > today.right },
+    {
+      text: `Where today's method has the data, lookups lose at most ${BAR.mostLostOnCovered} (${lookup.covered.right} against ${today.covered.right})`,
+      ok: lookup.covered.right >= today.covered.right - BAR.mostLostOnCovered
+    },
+    { text: `Lookups are wrong no more often (${lookup.wrong} against ${today.wrong})`, ok: lookup.wrong <= today.wrong },
+    { text: `A typical answer takes at most ${BAR.slowestTypicalSeconds} s (${lookup.medianSeconds} s)`, ok: lookup.medianSeconds <= BAR.slowestTypicalSeconds }
+  ];
+  return { checks, passed: checks.every((check) => check.ok) };
+}
+
+const cell = (text) => String(text ?? '').replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ');
+
+function reportText({ rows, facts }) {
+  const methods = Object.keys(METHODS).filter((method) => rows.some((row) => row.method === method));
+  const sums = Object.fromEntries(methods.map((method) => [method, summarize(rows, method)]));
+  const out = ['# Lookup trial', '', ...facts.map((fact) => `- ${fact}`), ''];
+
+  if (sums.today && sums.lookup) {
+    const { checks, passed } = judge(sums.today, sums.lookup);
+    out.push(`**${passed ? 'Passed: lookups are worth building into the plugin.' : 'Not passed: keep today\'s method for now.'}**`, '');
+    out.push(...checks.map((check) => `- ${check.ok ? '✅' : '❌'} ${check.text}`), '');
+  }
+
+  out.push(`| | ${methods.map((method) => METHODS[method]).join(' | ')} |`, `|---|${methods.map(() => '---:|').join('')}`);
+  const row = (label, pick) => out.push(`| ${label} | ${methods.map((method) => pick(sums[method]) ?? '–').join(' | ')} |`);
+  row('Questions', (sum) => sum.asked);
+  row('Right', (sum) => sum.right);
+  row('Partly right', (sum) => sum.partly);
+  row('Said "not available" though the boat has it', (sum) => sum.missed);
+  row('**Wrong**', (sum) => sum.wrong);
+  row('Failed (error or time-out)', (sum) => sum.failed);
+  row('Right, of those the ticked paths cover', (sum) => `${sum.covered.right} of ${sum.covered.asked}`);
+  row('Right, of the rest', (sum) => `${sum.beyond.right} of ${sum.beyond.asked}`);
+  row('Typical answer, seconds', (sum) => sum.medianSeconds);
+  row('Slowest answer, seconds', (sum) => sum.slowestSeconds);
+  row('Typical number of lookups', (sum) => sum.medianLookups);
+  row('Largest prompt, tokens', (sum) => sum.largestPrompt);
+
+  out.push('', '## Every question', '', 'The marking is automatic and can misread an answer: read the ones not marked right.', '');
+  out.push(`| Question | Ticked? | ${methods.map((method) => METHODS[method]).join(' | ')} |`, `|---|---|${methods.map(() => '---|').join('')}`);
+  const keys = [...new Set(rows.map((item) => item.key))];
+  for (const key of keys) {
+    const of = (method) => rows.find((item) => item.key === key && item.method === method);
+    const any = rows.find((item) => item.key === key);
+    out.push(
+      `| ${cell(any.question)} | ${any.covered ? 'yes' : 'no'} | ${methods
+        .map((method) => {
+          const item = of(method);
+          return item ? `**${item.verdict}**${item.why ? ` (${cell(item.why)})` : ''}, ${item.seconds ?? '–'} s: ${cell(item.answer).slice(0, 400)}` : '–';
+        })
+        .join(' | ')} |`
+    );
+  }
+
+  const looked = rows.filter((item) => item.method === 'lookup' && item.lookups);
+  if (looked.length > 0) {
+    out.push('', '## What was looked up', '');
+    for (const item of looked) {
+      // Nothing looked up is fine for what the model was told to start with,
+      // and worth seeing for anything else, whatever the answer claims.
+      const calls = item.lookups.map((call) => `\`${call.name}(${JSON.stringify(call.args)})\``).join(', ') || '*nothing looked up*';
+      out.push(`- ${item.question} → ${calls}`);
+    }
+  }
+  return `${out.join('\n')}\n`;
+}
+
+module.exports = { BAR, judge, reportText, summarize };
