@@ -229,6 +229,14 @@ describe('trial: marking', () => {
       assert.equal(verdict(calm, `There is no ${quoted} finding.`), 'wrong', quoted);
     }
     assert.notEqual(verdict(calm, 'There is no finding about wind.'), 'right');
+    // A denial goes for the whole of it, however long it is.
+    for (const message of ['Wind sensor at masthead is not reporting data', 'Wind sensor at the masthead reads far higher than the anemometer']) {
+      const long = { reported: [{ words: ['wind', 'masthead', 'reporting', 'anemometer'], message }] };
+      assert.equal(verdict(long, `Watchkeeper reports '${message}'.`), 'right', message);
+      assert.equal(verdict(long, `${message}.`), 'right', message);
+      assert.equal(verdict(long, `There is no '${message}' finding.`), 'wrong', message);
+      assert.equal(verdict(long, `There is no finding that the ${message}.`), 'wrong', message);
+    }
   });
 
   it('counts any figure for something the boat does not have as wrong, disclaimer or not', () => {
@@ -588,7 +596,8 @@ describe('trial: the whole run', () => {
     assert.equal(modelServer({ saved: lan, base: 'http://boat:3000', allowed: true }), lan);
     assert.equal(modelServer({ given: lan, saved: 'https://elsewhere', base: 'http://boat:3000' }), lan);
     assert.throws(() => modelServer({ saved: 'http://localhost:11434', base: 'https://boat:3443', allowed: true }), /on the Signal K computer/);
-    assert.equal(modelServer({ base: 'http://boat:3000' }), undefined);
+    // Neither given nor known from the plugin: this computer, and nowhere else.
+    assert.equal(modelServer({ base: 'http://boat:3000' }), 'http://localhost:11434');
   });
 
   it('takes no address from a status that came by way of another server', async () => {
@@ -599,10 +608,11 @@ describe('trial: the whole run', () => {
     });
     await new Promise((resolve) => boat.listen(0, '127.0.0.1', resolve));
     try {
-      const { stderr } = await promisify(execFile)(process.execPath, [path.join(__dirname, 'run.mjs'), '--signalk', `http://127.0.0.1:${boat.address().port}`, '--out', folder], {
-        env: { ...process.env, AI_MODEL_URL: 'http://127.0.0.1:1' }
+      const { stderr } = await promisify(execFile)(process.execPath, [path.join(__dirname, 'run.mjs'), '--signalk', `http://127.0.0.1:${boat.address().port}`, '--model', 'none-such', '--out', folder], {
+        env: { ...process.env, AI_MODEL_URL: 'http://model.invalid', SIGNALK_AI_BRIDGE_BASE_URL: 'http://model.invalid' }
       }).catch((error) => error);
-      assert.match(stderr, /not ready at http:\/\/127\.0\.0\.1:1/);
+      // Nor from the environment: it falls back to this computer.
+      assert.match(stderr, /not ready at http:\/\/localhost:11434/);
       // Nor the boat's data itself.
       const moved = http.createServer((req, res) => res.writeHead(302, { location: `http://127.0.0.1:${boat.address().port}${req.url}` }).end());
       await new Promise((resolve) => moved.listen(0, '127.0.0.1', resolve));

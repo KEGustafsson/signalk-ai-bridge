@@ -153,23 +153,29 @@ function affirms(text, words) {
  * "there is no bilge alarm" and "the bilge alarm is not active" hold them too.
  */
 function reports(text, { words, message = '' }) {
+  if (words.length === 0) return false;
+  // Quoted in full, it is a name: one word stands for it, so that what is said
+  // of it is what counts ("there is no 'Wind sensor is not reporting' finding").
+  const title = message.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+  if (title.length > 0) {
+    text = text.replace(new RegExp(`(?<=["'\`‘“«])${title.join('[^\\p{L}\\p{N}]+')}(?![\\p{L}\\p{N}])`, 'gu'), title.find((word) => words.includes(word)) || words[0]);
+  }
   // One that is itself about something lacking ("No wind data", "Fan not
   // running") says "no" to report it. That "no" is taken out, unless it is an
   // alarm that is said not to be there; any other one denies.
   const lacking = [...message.toLowerCase().matchAll(/\b(?:no|not|never|without)\s+([\p{L}\p{N}]+)/gu)].map((match) => match[1]);
   if (lacking.length > 0) {
-    // Quoted, it is its name, whatever is said of it: "a 'No wind data' finding".
-    const quoted = new RegExp(`(?<=["'\`‘“«])${(message.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).join('[^\\p{L}\\p{N}]+')}`, 'gu');
-    text = text.replace(quoted, (name) => name.replace(/\b(?:no|not|never|without)\b/g, ' '));
     text = text.replace(new RegExp(`(?:\\b(?:no|not|never|without)|n't)(?=\\s+(?:(?:currently|presently|now|still|actually|really|yet|at all)\\s+)?(?:${lacking.join('|')})\\b(?!(?:\\s+[^\\s.,;:]+){0,3}\\s+(?:alarm|alert|warning|finding)))`, 'gu'), ' ');
   }
-  return words.some((word) =>
-    [...text.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])${word}`, 'gu'))].some(({ index }) => {
-      const before = text.slice(0, index).split(/[.;:,!?\n]|\bbut\b/).at(-1).split(/\s+/).slice(-6).join(' ').replace(/\bno (?:other|more|further)\b/g, '');
-      const after = text.slice(index).split(/[.;:,!?\n]|\bbut\b|\band\b/)[0];
-      return !/\b(?:not|no|never|neither|nor|without|whether|if)\b|n't\b/.test(before) && !/(?:\bnot|n't) (?:currently )?(?:active|present|raised|triggered|in alarm|an? alarm)\b/.test(after);
-    })
-  );
+  // The first of its words in a clause tells for all of them: a denial before
+  // it goes for the ones further on too, however far those are.
+  return text.split(/[.;:,!?\n]|\bbut\b/).some((clause) => {
+    const first = clause.search(new RegExp(`(?<![\\p{L}\\p{N}])(?:${words.join('|')})`, 'u'));
+    if (first < 0) return false;
+    const before = clause.slice(0, first).split(/\s+/).slice(-6).join(' ').replace(/\bno (?:other|more|further)\b/g, '');
+    const after = clause.slice(first).split(/\band\b/)[0];
+    return !/\b(?:not|no|never|neither|nor|without|whether|if)\b|n't\b/.test(before) && !/(?:\bnot|n't) (?:currently )?(?:active|present|raised|triggered|in alarm|an? alarm)\b/.test(after);
+  });
 }
 
 /**

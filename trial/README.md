@@ -76,7 +76,7 @@ what is done, without a verdict.
 | `--history on` / `off` | History in today's method, whatever the plugin is set to |
 | `--history-url <url>` | The Signal K server to read history from, when the trial asks for it |
 | `--only lookup` | One method alone: `today`, `everything` or `lookup` |
-| `--ollama <url>`, `--model <name>` | Instead of the plugin's own settings. The address is needed when Signal K is on another computer over plain http, or its model server is on that computer |
+| `--ollama <url>`, `--model <name>` | Instead of the plugin's own settings. The address is needed when Signal K is on another computer over plain http, or its model server is on that computer. When the plugin cannot be read, Ollama on this computer is asked |
 | `--allow-http` | Trust the network: send the login token to another computer unencrypted, and take the model and history servers' addresses from it |
 
 Your own questions are the most telling ones. Each names the paths whose values

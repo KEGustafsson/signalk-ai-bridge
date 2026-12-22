@@ -115,12 +115,13 @@ export function historyTarget({ saved = {}, base, override, token = '', key = ''
 }
 
 /**
- * The model server to ask, which gets the boat's data: the one given, or the
- * one the plugin is set to. The plugin's answer only counts when nobody on the
+ * The model server to ask, which gets the boat's data: the one given, the one
+ * the plugin is set to, or else Ollama on this computer, never one that some
+ * environment variable names. The plugin's answer only counts when nobody on the
  * way could have altered it, and "localhost" there is not localhost here.
  */
 export function modelServer({ given, saved, base, allowed = false }) {
-  if (given || !saved || isLoopback(base)) return given || saved;
+  if (given || !saved || isLoopback(base)) return given || saved || 'http://localhost:11434';
   if (isLoopback(saved)) throw new Error(`The plugin's model server is ${saved} on the Signal K computer. Say where that is from here with --ollama.`);
   if (canBeAltered(base, allowed)) {
     throw new Error(
@@ -230,7 +231,7 @@ async function main() {
       ...normalizeAiConfig({
         ...pick(['maxTokens', 'numCtx', 'numGpu', 'numBatch', 'numThread', 'keepAlive']),
         backend: 'ollama', baseUrl: ollamaUrl, model: args.model || fromPlugin.model, requestTimeoutMs: 300000
-      }),
+      }, {}),
       enabled: true
     };
     const selection = normalizeAiDataPaths({ aiDataPaths: args.paths ? args.paths.split(',') : status && status.aiDataPaths });
@@ -286,9 +287,8 @@ async function main() {
       `History: ${firstSource.history ? 'recorded' : !history ? 'not read, as its address is not known from here (--history-url)' : history.keyHeld ? `not readable without its key, which only goes to an address given with --history-url (${history.baseUrl}?)` : 'not recorded'}, ${historyConfig.historyEnabled ? 'on' : 'off'} in today\'s method. Watchkeeper: ${firstSource.findings ? 'running' : 'not there'}`
     ];
     console.log(facts.map((fact) => `  ${fact}`).join('\n'));
-    if (!isLoopback(config.baseUrl) && new URL(config.baseUrl).protocol === 'http:') {
-      console.log(`  Note: questions and boat data, position included, go to ${new URL(config.baseUrl).host} unencrypted, as they do from the plugin.`);
-    }
+    const open = !isLoopback(config.baseUrl) && new URL(config.baseUrl).protocol === 'http:';
+    console.log(`  Questions and boat data, position included, go to ${new URL(config.baseUrl).origin}${open ? ' unencrypted, as they do from the plugin' : ''}.`);
 
     // Loaded first, so the first question is not timed with the model's start.
     await client.chat({ model, messages: [{ role: 'user', content: 'Hello' }], keep_alive: config.keepAlive, ...(disableThinking ? { think: false } : {}), options: { num_ctx: config.numCtx, num_batch: config.numBatch, num_predict: 1, ...(config.numGpu >= 0 ? { num_gpu: config.numGpu } : {}), ...(config.numThread > 0 ? { num_thread: config.numThread } : {}) } });
@@ -325,8 +325,8 @@ async function main() {
           Object.assign(row, { verdict: 'failed', why: error.message, seconds: Number(((Date.now() - started) / 1000).toFixed(1)), answer: '' });
         }
         rows.push({ ...row, expected });
-        console.log(`${String(index + 1).padStart(2)}/${questions.length} ${method.padEnd(10)} ${row.verdict.padEnd(6)} ${String(row.seconds).padStart(5)} s  ${question.question}`);
         await save(false);
+        console.log(`${String(index + 1).padStart(2)}/${questions.length} ${method.padEnd(10)} ${row.verdict.padEnd(6)} ${String(row.seconds).padStart(5)} s  ${question.question}`);
       }
     }
     await save(true);
