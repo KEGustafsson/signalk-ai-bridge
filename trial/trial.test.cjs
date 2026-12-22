@@ -181,6 +181,8 @@ describe('trial: the lookup loop', () => {
     assert.equal(client.sent[1].messages.at(-1).role, 'tool');
     assert.match(client.sent[1].messages.at(-1).content, /12\.94 V/);
     assert.equal(client.sent[0].think, false);
+    // The first search is made for the model, with the question's own words.
+    assert.match(client.sent[0].messages.at(-1).content, /A first search[^]*electrical\.batteries\.house\.voltage[^:]*: 12\.94 V/);
   });
 
   it('ends a model going round in circles with a round that has no tools', async () => {

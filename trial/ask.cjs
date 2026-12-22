@@ -92,9 +92,20 @@ async function askWithLookups({ source, lookups, config, client, model, disableT
   const { tally, add } = newTally();
   const options = buildRuntimeOptions(config);
   let room = Math.max(1500, Math.floor((config.numCtx - options.num_predict - FIXED_TOKENS) * CHARS_PER_TOKEN));
+  // The first search is made for it, with the question's own words: a small
+  // model asked to search sometimes says it has no way to, and stops there.
+  // It finds nothing for a question in another language; the model, which can
+  // translate, then has to ask in English.
+  const begun = await lookups.call('search_paths', { words: question });
+  room -= begun.length;
   const messages = [
     { role: 'system', content: LOOKUP_PROMPT },
-    { role: 'user', content: `${startingPoint(source)}\n\nQuestion: ${question}` }
+    {
+      role: 'user',
+      content:
+        `${startingPoint(source)}\n\nQuestion: ${question}\n\n` +
+        `A first search with the words of the question gave this. If it does not hold the answer, search again with other English words:\n${begun}`
+    }
   ];
   const made = [];
   const seen = new Set();

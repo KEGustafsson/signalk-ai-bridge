@@ -27,10 +27,10 @@ const SAME_AS = {
   depth: ['depth', 'keel'], heading: ['heading'], course: ['course', 'cog'], cog: ['course'],
   speed: ['speed', 'sog'], sog: ['speed'], stw: ['speed', 'water'], location: ['position'], gps: ['gnss', 'position'],
   solar: ['solar', 'panel', 'mppt'], wind: ['wind'], gust: ['gust', 'wind'], humidity: ['humidity'],
-  cpu: ['cpu'], temp: ['temperature'], fridge: ['refrigerator'], refrigerator: ['fridge']
+  gearbox: ['transmission'], transmission: ['gearbox'], temp: ['temperature'], fridge: ['refrigerator'], refrigerator: ['fridge']
 };
 
-const FILLER = new Set(['the', 'a', 'an', 'of', 'in', 'on', 'is', 'and', 'or', 'my', 'our', 'current', 'now', 'value', 'boat', 'vessel', 'what', 'how', 'data', 'reading', 'status', 'under', 'from', 'to', 'for', 'much', 'many']);
+const FILLER = new Set(['the', 'a', 'an', 'of', 'in', 'on', 'is', 'and', 'or', 'my', 'our', 'current', 'now', 'value', 'boat', 'vessel', 'what', 'how', 'data', 'reading', 'status', 'under', 'from', 'to', 'for', 'much', 'many', 'are', 'we', 'was', 'were', 'has', 'have', 'been', 'at', 'it', 'its', 'us', 'there', 'any', 'which', 'where', 'did', 'does', 'do', 'over', 'last', 'left', 'right', 's', 'me', 'give', 'be', 'with', 'per', 'going', 'getting', 'enough']);
 
 const stem = (word) => (word.length > 3 ? word.replace(/(?:ies)$/, 'y').replace(/s$/, '') : word);
 
@@ -161,7 +161,7 @@ function createLookups(source, dependencies = {}) {
   const byPath = new Map(source.leaves.map((leaf) => [leaf.path, leaf]));
 
   const nothing = (words) =>
-    `Nothing on this boat matches "${words}". The boat has: ${groupsOf(source.leaves)}. If other words find nothing either, it is not available.`;
+    `Nothing on this boat matches "${words}" (searching takes English words). The boat has: ${groupsOf(source.leaves)}. If other words find nothing either, it is not available.`;
 
   const suggest = (path) => {
     const best = search(source.leaves, path).found.slice(0, 3);
