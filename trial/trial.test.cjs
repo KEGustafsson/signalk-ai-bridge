@@ -257,6 +257,22 @@ describe('trial: marking', () => {
       'There are no active alarms. The bilge pump is running at 12 V.',
       'Watchkeeper finds nothing unusual. The bilge pump is running.'
     ]) assert.notEqual(verdict(pump, wrong), 'right', wrong);
+    // An all-clear on alarms is none on what Watchkeeper finds, nor the other way round.
+    const of = (kind) => ({ reported: [{ ...pump.reported[0], kind }] });
+    assert.equal(verdict(of('finding'), 'There are no active alarms. Watchkeeper reports the forward bilge pump running repeatedly.'), 'right');
+    assert.equal(verdict(of('alarm'), 'Watchkeeper finds nothing unusual. The bilge pump alarm is active.'), 'right');
+    for (const [kind, clear] of [['alarm', 'There are no active alarms.'], ['alarm', 'No alarms or warnings right now.'], ['finding', 'Watchkeeper has no findings.'], ['finding', 'There are no alarms or findings.'], ['finding', 'Watchkeeper has not noticed anything unusual.']]) {
+      assert.notEqual(verdict(of(kind), `${clear} The bilge pump is running at 12 V.`), 'right', clear);
+    }
+    // Denied outright, it is not reported by a reading of the same thing.
+    const short = { reported: [{ words: ['bilge', 'pump'], message: 'Bilge pump running repeatedly', kind: 'finding' }] };
+    for (const expected of [short, of('finding')]) {
+      for (const wrong of ['There is no finding about the bilge pump. The bilge pump is running at 12 V.', 'The bilge pump is running at 12 V. There is no bilge pump finding.', 'There is no finding about the only bilge pump.']) {
+        assert.notEqual(verdict(expected, wrong), 'right', wrong);
+      }
+      assert.equal(verdict(expected, 'There is no bilge level finding. The bilge pump is running repeatedly.'), 'right');
+      assert.equal(verdict(expected, 'The bilge pump is running repeatedly. I do not know why the bilge pump is running.'), 'right');
+    }
     // A denial goes for the whole of it, however long it is.
     for (const message of ['Wind sensor at masthead is not reporting data', 'Wind sensor at the masthead reads far higher than the anemometer']) {
       const long = { reported: [{ words: ['wind', 'masthead', 'reporting', 'anemometer'], message }] };

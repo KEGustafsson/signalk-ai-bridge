@@ -150,7 +150,14 @@ function affirms(text, words) {
 
 const VERB = /\b(?:is|are|was|were|has|have|had|reads?|shows?|reports?|remains?|needs?|keeps?|runs?|says?)\b|'s\b|n't\b/;
 const NOUN = /\b(?:alarm|alert|warning|finding|problem|issue|fault)s?\b/;
-const ALL_CLEAR = /(?:\bno|\bnot any|n't any)\s+(?:(?:active|current|currently|open|new|unusual)\s+)*(?:alarm|alert|warning|finding)s?(?=\s*(?:$|[.,;:!?\n]|(?:are|is|right now|at|currently|active|and)\b))|\bnothing (?:unusual|abnormal)\b/;
+const EXCEPTION = /\b(?:but|however|although|except|besides|other than|apart from)\b|(?:^|[.,;:!?\n—–-])\s*only\b/;
+const allClear = (noun, more) =>
+  new RegExp(`(?:\\bno|\\bnot any|n't any)\\s+(?:(?:active|current|currently|open|new|unusual)\\s+)*(?:(?:alarm|alert|warning|finding)s?(?:,|\\s+or|\\s+and)\\s+)*(?:${noun})s?(?=\\s*(?:$|[.,;:!?\\n]|(?:are|is|right now|at|currently|active|and|or)\\b))${more}`);
+// "No alarms" says nothing about what Watchkeeper finds, nor the other way round.
+const ALL_CLEAR = {
+  alarm: allClear('alarm|alert|warning', ''),
+  finding: allClear('finding', "|\\bnothing (?:unusual|abnormal)\\b|(?:\\bnot|n't)(?:\\s+\\S+){1,2}\\s+anything (?:unusual|abnormal)\\b")
+};
 const NEGATION = /\b(?:not|no|never|neither|nor|without|cannot|whether|if)\b|n't\b/;
 
 /**
@@ -160,7 +167,7 @@ const NEGATION = /\b(?:not|no|never|neither|nor|without|cannot|whether|if)\b|n't
  */
 function statementsOf(text) {
   // Always a new one after these; a full stop inside a number or a path is none.
-  const parts = text.split(/\.(?=\s|$)|[;:!?\n—]|\s[–-]\s|\b(?:but|however|although|though|except|besides|only|other than|apart from)\b/);
+  const parts = text.split(/\.(?=\s|$)|[;:!?\n—]|\s[–-]\s|\b(?:but|however|although|though|except|besides|other than|apart from)\b|,\s*only\b/);
   const isNew = (left, right) => {
     if (/^\s*(?:or|nor|that|which|about|for|regarding|concerning)\b/.test(right)) return false;
     // "No bilge, engine or thruster alarms are active": the "no" is still open.
@@ -183,7 +190,7 @@ function statementsOf(text) {
  * Whether an alarm or a finding is reported by one of its words, not denied:
  * "there is no bilge alarm" and "the bilge alarm is not active" hold them too.
  */
-function reports(text, { words, message = '' }) {
+function reports(text, { words, message = '', kind }) {
   if (words.length === 0) return false;
   // Quoted in full, it is a name: one word stands for it, so that what is said
   // of it is what counts ("there is no 'Wind sensor is not reporting' finding").
@@ -201,14 +208,22 @@ function reports(text, { words, message = '' }) {
   // "No other alarms" and "not only" deny nothing that is named.
   text = text.replace(/\bno (?:other|more|further)\b|\bnot (?:only|just)\b/g, ' ');
   // An all-clear is one, whatever readings are told after it.
-  if (ALL_CLEAR.test(text) && !/\b(?:but|however|although|except|besides|only|other than|apart from)\b/.test(text)) return false;
-  return statementsOf(text).some((statement) => {
+  if ((kind ? [ALL_CLEAR[kind]] : Object.values(ALL_CLEAR)).some((clear) => clear.test(text)) && !EXCEPTION.test(text)) return false;
+  const known = new Set([...words, ...title, ...GOES_ON, ...'current currently active present watchkeeper reported unusual'.split(' ')]);
+  const told = statementsOf(text).flatMap((statement) => {
+    const named = words.filter((word) => new RegExp(`(?<![\\p{L}\\p{N}])${word}`, 'u').test(statement)).length;
+    if (named === 0) return [];
     // The first of its words tells for all of them.
     const first = statement.search(new RegExp(`(?<![\\p{L}\\p{N}])(?:${words.join('|')})`, 'u'));
-    if (first < 0) return false;
     const after = statement.slice(first).split(/,|\band\b/)[0];
-    return !NEGATION.test(statement.slice(0, first)) && !/(?:\bnot|n't|\bno longer) (?:currently )?(?:active|present|raised|triggered|in alarm|an? alarm)\b/.test(after);
+    const denied = NEGATION.test(statement.slice(0, first)) || /(?:\bnot|n't|\bno longer) (?:currently )?(?:active|present|raised|triggered|in alarm|an? alarm)\b/.test(after);
+    // "No battery temperature alarm" is about something else than the voltage.
+    const other = wordsOf(statement).some((word) => /^\p{L}{4,}$/u.test(word) && !known.has(word) && !NOUN.test(word) && !VERB.test(word));
+    return [{ named, denied, outright: denied && NOUN.test(statement), other }];
   });
+  // Where it is denied outright, a reading of the same thing does not report it.
+  const denials = told.filter((item) => item.outright);
+  return told.some((item) => !item.denied && denials.every((denial) => denial.other && denial.named < item.named));
 }
 
 /**
