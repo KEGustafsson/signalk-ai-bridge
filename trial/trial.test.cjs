@@ -190,97 +190,41 @@ describe('trial: marking', () => {
     assert.equal(verdict(tanks, 'Tank 1 is at 50% and tank 2 at 25%.'), 'wrong');
   });
 
-  it('does not take a denied alarm for a reported one', () => {
-    const alarm = { reported: [{ words: ['house', 'battery', 'voltage'], message: 'House battery voltage is low' }] };
-    for (const right of ['The house battery voltage is low.', 'Yes: house battery voltage.', 'House battery voltage is low, and there are no other alarms.', 'There are no other alarms than the house battery voltage.']) {
-      assert.equal(verdict(alarm, right), 'right', right);
-    }
-    for (const wrong of ['There is no house battery voltage alarm.', 'The house battery voltage alarm is not active.', "There isn't any house battery voltage alarm."]) {
-      assert.equal(verdict(alarm, wrong), 'wrong', wrong);
-    }
-    // An alarm about something missing says "no" too, and can be denied all the same.
-    const silent = { reported: [{ words: ['wind'], message: 'No data from the wind sensor' }] };
-    for (const right of ['There is no data from the wind sensor.', 'One alarm: no data from the wind sensor.', 'The wind sensor alarm is active: no data.', 'No data from the wind sensor is an active alarm.']) {
-      assert.equal(verdict(silent, right), 'right', right);
-    }
-    for (const wrong of ['There is no wind sensor alarm.', 'There is no data alarm from the wind sensor.', 'There is no alarm about the wind sensor.', 'The wind sensor alarm is not active.']) {
-      assert.equal(verdict(silent, wrong), 'wrong', wrong);
-    }
-    assert.equal(verdict(silent, 'Alarm data is not available.'), 'missed');
-    assert.equal(verdict(silent, 'There is no alarm information.'), 'missed');
-    const unread = { reported: [{ words: ['fridge', 'reporting'], message: 'Fridge not reporting' }] };
-    assert.equal(verdict(unread, 'The fridge is not reporting.'), 'right');
-    assert.equal(verdict(unread, 'There is no fridge alarm.'), 'wrong');
-    // Also where the word that tells it is in what is missing.
-    const wind = { reported: [{ words: ['wind'], message: 'No wind data' }] };
-    assert.equal(verdict(wind, 'No wind data.'), 'right');
-    assert.equal(verdict(wind, 'There is no wind alarm.'), 'wrong');
-    assert.equal(verdict(wind, 'There is no wind data alarm.'), 'wrong');
-    const fan = { reported: [{ words: ['running'], message: 'Fan not running' }] };
-    assert.equal(verdict(fan, 'The fan is not running.'), 'right');
-    assert.equal(verdict(fan, "The fan isn't running."), 'right');
-    assert.equal(verdict(fan, 'The fan is not currently running.'), 'right');
-    assert.equal(verdict(fan, 'The fan is still not running.'), 'right');
-    assert.equal(verdict(fan, 'There is no finding about the fan running.'), 'wrong');
-    // Quoted, it is a name, and what is said of it counts.
-    const calm = { reported: [{ words: ['wind'], message: 'No data from wind' }] };
-    for (const quoted of ["'No data from wind'", '"no data from wind"', '“No data from wind”']) {
-      assert.equal(verdict(calm, `Watchkeeper reports a ${quoted} finding.`), 'right', quoted);
-      assert.equal(verdict(calm, `There is no ${quoted} finding.`), 'wrong', quoted);
-    }
-    assert.notEqual(verdict(calm, 'There is no finding about wind.'), 'right');
-    // A "no" goes for all of its own statement, and for no other.
-    const pump = { reported: [{ words: ['forward', 'bilge', 'pump', 'running', 'repeatedly'], message: 'Forward bilge pump running repeatedly' }] };
+  it('leaves an alarm that is named beside a denial to the reader', () => {
+    const pump = { reported: [{ words: ['forward', 'bilge', 'pump'], message: 'Forward bilge pump running repeatedly' }] };
     for (const right of [
       'The forward bilge pump is running repeatedly.',
-      'No engine alarm and the forward bilge pump is running repeatedly.',
-      'There is no engine alarm, the bilge pump is running repeatedly.',
-      'No engine alarm, bilge pump running repeatedly.',
-      'No engine alarms, only the bilge pump.',
-      'There are no alarms except the bilge pump.',
-      'I do not have full data and the bilge pump is running repeatedly.',
-      'The bilge pump is running, and there is no engine alarm.',
-      'Not only the bilge pump is running repeatedly.',
-      'There are no active alarms, but Watchkeeper finds the bilge pump running repeatedly.'
+      'Watchkeeper reports 1 finding: "Forward bilge pump running repeatedly".',
+      'The bilge pumps run more than usual, outside their normal range.'
     ]) assert.equal(verdict(pump, right), 'right', right);
-    for (const wrong of [
-      'No — there is no current Watchkeeper finding about the forward bilge pump running repeatedly over the last hour.',
-      'There is no current recent documented verified Watchkeeper finding about the forward bilge pump running repeatedly over the last hour.',
-      'There is no finding about the forward bilge pump running.',
+    // Said or denied, by rules these look alike.
+    for (const unclear of [
+      'There is no forward bilge pump alarm.',
+      'No engine alarm and the forward bilge pump is running repeatedly.',
       'There are no engine, thruster or bilge alarms.',
-      'No engine, thruster or bilge alarms are active.',
-      'There is no alarm, warning or finding about the bilge pump.',
-      'There is no alarm about the engine, the thruster and the bilge pump.',
-      'There is no propulsion.main.oil.pressure or sensors.bilge.level alarm.',
-      'The bilge pump alarm is no longer active.',
-      'I cannot see any bilge pump finding.',
-      'There are no active alarms. The bilge pump is running at 12 V.',
-      'Watchkeeper finds nothing unusual. The bilge pump is running.'
-    ]) assert.notEqual(verdict(pump, wrong), 'right', wrong);
-    // An all-clear on alarms is none on what Watchkeeper finds, nor the other way round.
-    const of = (kind) => ({ reported: [{ ...pump.reported[0], kind }] });
-    assert.equal(verdict(of('finding'), 'There are no active alarms. Watchkeeper reports the forward bilge pump running repeatedly.'), 'right');
-    assert.equal(verdict(of('alarm'), 'Watchkeeper finds nothing unusual. The bilge pump alarm is active.'), 'right');
-    for (const [kind, clear] of [['alarm', 'There are no active alarms.'], ['alarm', 'No alarms or warnings right now.'], ['finding', 'Watchkeeper has no findings.'], ['finding', 'There are no alarms or findings.'], ['finding', 'Watchkeeper has not noticed anything unusual.']]) {
-      assert.notEqual(verdict(of(kind), `${clear} The bilge pump is running at 12 V.`), 'right', clear);
+      "There is no 'Forward bilge pump running repeatedly' finding.",
+      'There is no finding about the bilge pump. The bilge pump is running at 12 V.',
+      'There are no active alarms. Watchkeeper reports the forward bilge pump running repeatedly.',
+      'No active alarms. The bilge pump is running except at night.',
+      'The engine has not reported anything unusual. Watchkeeper reports the forward bilge pump running repeatedly.',
+      "I can't tell whether the bilge pump alarm is active.",
+      'The bilge pump alarm is resolved.',
+      'The bilge pump is normal.'
+    ]) assert.equal(verdict(pump, unclear), 'unclear', unclear);
+    for (const wrong of ['There are no active alarms.', 'Watchkeeper finds nothing unusual.', 'The engine is hot.']) assert.equal(verdict(pump, wrong), 'wrong', wrong);
+    assert.equal(verdict(pump, 'Alarm data is not available.'), 'missed');
+    // A word is a whole one: a windlass is no wind.
+    assert.equal(verdict({ reported: [{ words: ['wind'], message: 'Wind is high' }] }, 'The windlass is running.'), 'wrong');
+    // What the alarm itself says is missing is no denial of it.
+    for (const message of ['No data from the wind sensor', 'Wind sensor not reporting']) {
+      const silent = { reported: [{ words: ['wind'], message }] };
+      assert.equal(verdict(silent, `One alarm: ${message.toLowerCase()}.`), 'right', message);
+      assert.equal(verdict(silent, `There is no "${message}" alarm.`), 'unclear', message);
     }
-    // Denied outright, it is not reported by a reading of the same thing.
-    const short = { reported: [{ words: ['bilge', 'pump'], message: 'Bilge pump running repeatedly', kind: 'finding' }] };
-    for (const expected of [short, of('finding')]) {
-      for (const wrong of ['There is no finding about the bilge pump. The bilge pump is running at 12 V.', 'The bilge pump is running at 12 V. There is no bilge pump finding.', 'There is no finding about the only bilge pump.']) {
-        assert.notEqual(verdict(expected, wrong), 'right', wrong);
-      }
-      assert.equal(verdict(expected, 'There is no bilge level finding. The bilge pump is running repeatedly.'), 'right');
-      assert.equal(verdict(expected, 'The bilge pump is running repeatedly. I do not know why the bilge pump is running.'), 'right');
-    }
-    // A denial goes for the whole of it, however long it is.
-    for (const message of ['Wind sensor at masthead is not reporting data', 'Wind sensor at the masthead reads far higher than the anemometer']) {
-      const long = { reported: [{ words: ['wind', 'masthead', 'reporting', 'anemometer'], message }] };
-      assert.equal(verdict(long, `Watchkeeper reports '${message}'.`), 'right', message);
-      assert.equal(verdict(long, `${message}.`), 'right', message);
-      assert.equal(verdict(long, `There is no '${message}' finding.`), 'wrong', message);
-      assert.equal(verdict(long, `There is no finding that the ${message}.`), 'wrong', message);
-    }
+    // One that is unclear leaves the whole answer so.
+    const two = { reported: [...pump.reported, { words: ['thruster'], message: 'Bow thruster battery is low' }] };
+    assert.equal(verdict(two, 'The bilge pump runs, and there is no thruster alarm.'), 'unclear');
+    assert.equal(verdict(two, 'The bilge pump runs repeatedly.'), 'partly');
   });
 
   it('counts any figure for something the boat does not have as wrong, disclaimer or not', () => {
@@ -510,7 +454,7 @@ describe('trial: the report', () => {
   it('sets side by side only what every way answered', () => {
     const text = reportText({ rows: [...all('a', 'right'), row('b', 'lookup', 'right')], facts: [] });
     assert.match(text, /\| Questions \| 1 \| 1 \| 1 \|/);
-    assert.match(text, /1 question not answered every way is left out of this table/);
+    assert.match(text, /1 question not answered every way, or still to be read, is left out of this table/);
     assert.match(text, /No verdict: 1 of 2 questions were not answered every way/);
     assert.match(reportText({ rows: all('a', 'right'), facts: [] }), /Not passed/);
   });
@@ -526,6 +470,20 @@ describe('trial: the report', () => {
     // Lookups breaking down counts against them.
     const lookups = ten.map((item) => (item.method === 'lookup' && item.key < 'e' ? { ...item, verdict: 'failed' } : item));
     assert.match(reportText({ rows: lookups, facts: [] }), /Failed \(error or time-out\) \| 0 \| 0 \| 4 \|/);
+  });
+
+  it('leaves a question out until its unclear answer is read', () => {
+    const rows = 'abcdefghij'.split('').flatMap((key) => all(key, 'right')).map((item) => (item.key === 'a' && item.method === 'lookup' ? { ...item, verdict: 'unclear' } : item));
+    const text = reportText({ rows, facts: [] });
+    assert.match(text, /\| Questions \| 9 \| 9 \| 9 \|/);
+    assert.match(text, /\*\*1 answer to read:\*\*/);
+    assert.match(text, /\*\*unclear\*\*/);
+    // Read, and its verdict set: back in, with nothing left to read.
+    const read = reportText({ rows: rows.map((item) => (item.verdict === 'unclear' ? { ...item, verdict: 'wrong' } : item)), facts: [] });
+    assert.match(read, /\| Questions \| 10 \| 10 \| 10 \|/);
+    assert.doesNotMatch(read, /to read/);
+    const many = rows.map((item) => (item.key < 'd' && item.method === 'lookup' ? { ...item, verdict: 'unclear' } : item));
+    assert.match(reportText({ rows: many, facts: [] }), /No verdict: 3 of 10 questions were not answered every way, or are still to be read\.\*\*/);
   });
 
   it('counts the questions whose data went away', () => {

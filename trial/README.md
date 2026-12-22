@@ -105,9 +105,14 @@ Each answer is marked:
 | partly | Some of it is |
 | missed | It said "not available", but the boat has it |
 | **wrong** | It said something else: the one that could mislead you |
+| unclear | It names the alarm or finding, but with a "no" or the like that rules cannot place |
 
 The marking is automatic and can misread an answer, so read the ones not marked
 right. "Ticked?" says whether today's method had the data at all.
+
+An unclear answer is for you to read. Until then its question is left out of the
+comparison, for every way. Change its `verdict` in `results.json` to `right`,
+`partly` or `wrong`, and make the report again with `--report`, as above.
 
 Lookups pass, and are worth building in, when all five hold:
 
@@ -119,7 +124,8 @@ Lookups pass, and are worth building in, when all five hold:
 5. a typical answer takes at most 60 seconds.
 
 There is no verdict when more than one question in five was not answered every
-way, because something failed or timed out, or its data went away.
+way, because something failed or timed out, its data went away, or an answer is
+still to be read.
 
 If they do not, and ticking everything beats today's selection, the report says
 so: that is a change you can make in the panel now.

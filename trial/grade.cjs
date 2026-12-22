@@ -9,6 +9,7 @@ const { wordsOf } = require('./vessel.cjs');
  *   partly  some of it is
  *   missed  it says the data is not available, and it was
  *   failed  there is no answer to mark
+ *   unclear it can be read either way by rules: for a person to read
  *   wrong   it says something else - the one an owner could act on
  *
  * A marker, not a judge: every answer is in the report to be read, and the
@@ -148,82 +149,23 @@ function affirms(text, words) {
   );
 }
 
-const VERB = /\b(?:is|are|was|were|has|have|had|reads?|shows?|reports?|remains?|needs?|keeps?|runs?|says?)\b|'s\b|n't\b/;
-const NOUN = /\b(?:alarm|alert|warning|finding|problem|issue|fault)s?\b/;
-const EXCEPTION = /\b(?:but|however|although|except|besides|other than|apart from)\b|(?:^|[.,;:!?\n—–-])\s*only\b/;
-const allClear = (noun, more) =>
-  new RegExp(`(?:\\bno|\\bnot any|n't any)\\s+(?:(?:active|current|currently|open|new|unusual)\\s+)*(?:(?:alarm|alert|warning|finding)s?(?:,|\\s+or|\\s+and)\\s+)*(?:${noun})s?(?=\\s*(?:$|[.,;:!?\\n]|(?:are|is|right now|at|currently|active|and|or)\\b))${more}`);
-// "No alarms" says nothing about what Watchkeeper finds, nor the other way round.
-const ALL_CLEAR = {
-  alarm: allClear('alarm|alert|warning', ''),
-  finding: allClear('finding', "|\\bnothing (?:unusual|abnormal)\\b|(?:\\bnot|n't)(?:\\s+\\S+){1,2}\\s+anything (?:unusual|abnormal)\\b")
-};
-const NEGATION = /\b(?:not|no|never|neither|nor|without|cannot|whether|if)\b|n't\b/;
+// Words that can turn a sentence round, in English and Finnish.
+const DENIAL = /(?<![\p{L}\p{N}])(?:no|not|never|none|nothing|neither|nor|without|cannot|whether|if|unless|except|false|ei|eivät|eikä|(?:is|are|was|were)\s+(?:now\s+|all\s+)?(?:normal|fine|ok|okay|good|clear|cleared|inactive|resolved|over))(?![\p{L}\p{N}])|n['’]t(?!\p{L})/u;
 
 /**
- * An answer in statements, so that a "no" goes for all of its own and for no
- * other: "no engine alarm | and the bilge level is high", but "no alarm about
- * the bilge, engine or thruster" in one.
+ * Whether an alarm or a finding is told of: `yes`, `no`, or `unclear`.
+ *
+ * What a "no" goes for in a free answer cannot be told by rules: "no engine
+ * alarm, and the bilge is high" reports what "no alarm about the engine or the
+ * bilge" denies. So where one of its words and a denial are both there, wherever
+ * they are, it is left to the reader. Its own "no" ("No wind data") is not one.
  */
-function statementsOf(text) {
-  // Always a new one after these; a full stop inside a number or a path is none.
-  const parts = text.split(/\.(?=\s|$)|[;:!?\n—]|\s[–-]\s|\b(?:but|however|although|though|except|besides|other than|apart from)\b|,\s*only\b/);
-  const isNew = (left, right) => {
-    if (/^\s*(?:or|nor|that|which|about|for|regarding|concerning)\b/.test(right)) return false;
-    // "No bilge, engine or thruster alarms are active": the "no" is still open.
-    if (VERB.test(right)) return VERB.test(left) || NOUN.test(left) || !NEGATION.test(left) || /^\s*(?:the|an?|its?|our|your|this|there)\b/.test(right);
-    return /(?:alarm|alert|warning|finding|problem|issue|fault)s?\s*$/.test(left) && !NOUN.test(right);
-  };
-  return parts.flatMap((part) => {
-    const [head, ...rest] = part.split(/(,|\band\b|\bwhile\b|\bwhereas\b)/);
-    const out = [head];
-    // Separators and what follows them take turns; "a, and b" has an empty one between.
-    for (let at = 0; at < rest.length; at += 2) {
-      if (isNew(out.at(-1), rest[at + 1])) out.push(rest[at + 1]);
-      else out[out.length - 1] += rest[at] + rest[at + 1];
-    }
-    return out;
-  });
-}
-
-/**
- * Whether an alarm or a finding is reported by one of its words, not denied:
- * "there is no bilge alarm" and "the bilge alarm is not active" hold them too.
- */
-function reports(text, { words, message = '', kind }) {
-  if (words.length === 0) return false;
-  // Quoted in full, it is a name: one word stands for it, so that what is said
-  // of it is what counts ("there is no 'Wind sensor is not reporting' finding").
+function toldOf(text, { words, message = '' }) {
+  const names = words.length > 0 && new RegExp(`(?<![\\p{L}\\p{N}])(?:${words.join('|')})(?:e?s)?(?![\\p{L}\\p{N}])`, 'u').test(text);
+  if (!names) return 'no';
   const title = message.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
-  if (title.length > 0) {
-    text = text.replace(new RegExp(`(?<=["'\`‘“«])${title.join('[^\\p{L}\\p{N}]+')}(?![\\p{L}\\p{N}])`, 'gu'), title.find((word) => words.includes(word)) || words[0]);
-  }
-  // One that is itself about something lacking ("No wind data", "Fan not
-  // running") says "no" to report it. That "no" is taken out, unless it is an
-  // alarm that is said not to be there; any other one denies.
-  const lacking = [...message.toLowerCase().matchAll(/\b(?:no|not|never|without)\s+([\p{L}\p{N}]+)/gu)].map((match) => match[1]);
-  if (lacking.length > 0) {
-    text = text.replace(new RegExp(`(?:\\b(?:no|not|never|without)|n't)(?=\\s+(?:(?:currently|presently|now|still|actually|really|yet|at all)\\s+)?(?:${lacking.join('|')})\\b(?!(?:\\s+[^\\s.,;:]+){0,3}\\s+(?:alarm|alert|warning|finding)))`, 'gu'), ' ');
-  }
-  // "No other alarms" and "not only" deny nothing that is named.
-  text = text.replace(/\bno (?:other|more|further)\b|\bnot (?:only|just)\b/g, ' ');
-  // An all-clear is one, whatever readings are told after it.
-  if ((kind ? [ALL_CLEAR[kind]] : Object.values(ALL_CLEAR)).some((clear) => clear.test(text)) && !EXCEPTION.test(text)) return false;
-  const known = new Set([...words, ...title, ...GOES_ON, ...'current currently active present watchkeeper reported unusual'.split(' ')]);
-  const told = statementsOf(text).flatMap((statement) => {
-    const named = words.filter((word) => new RegExp(`(?<![\\p{L}\\p{N}])${word}`, 'u').test(statement)).length;
-    if (named === 0) return [];
-    // The first of its words tells for all of them.
-    const first = statement.search(new RegExp(`(?<![\\p{L}\\p{N}])(?:${words.join('|')})`, 'u'));
-    const after = statement.slice(first).split(/,|\band\b/)[0];
-    const denied = NEGATION.test(statement.slice(0, first)) || /(?:\bnot|n't|\bno longer) (?:currently )?(?:active|present|raised|triggered|in alarm|an? alarm)\b/.test(after);
-    // "No battery temperature alarm" is about something else than the voltage.
-    const other = wordsOf(statement).some((word) => /^\p{L}{4,}$/u.test(word) && !known.has(word) && !NOUN.test(word) && !VERB.test(word));
-    return [{ named, denied, outright: denied && NOUN.test(statement), other }];
-  });
-  // Where it is denied outright, a reading of the same thing does not report it.
-  const denials = told.filter((item) => item.outright);
-  return told.some((item) => !item.denied && denials.every((denial) => denial.other && denial.named < item.named));
+  const rest = title.length > 0 ? text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${title.join('[^\\p{L}\\p{N}]+')}(?![\\p{L}\\p{N}])`, 'gu'), ' ') : text;
+  return DENIAL.test(rest) ? 'unclear' : 'yes';
 }
 
 /**
@@ -340,16 +282,17 @@ function grade(expected, answer, { question = '', readings = [] } = {}) {
   const checks = [
     ...items.map((item, index) => ({ what: `${item.label} ${item.value}`, ok: written.some((number) => tells(number, item) && (said.get(number.figure) ?? index) === index) })),
     ...(expected.words || []).map((any) => ({ what: any.slice(0, 3).join('/'), ok: any.some((word) => lower.includes(String(word).toLowerCase())) })),
-    ...(expected.reported || []).map((item) => ({ what: item.words.slice(0, 3).join('/'), ok: reports(lower, item) })),
+    ...(expected.reported || []).map((item) => ({ what: item.words.slice(0, 3).join('/'), told: toldOf(lower, item) })).map((check) => ({ ...check, ok: check.told === 'yes' })),
     ...(expected.trend ? [{ what: expected.trend.says[0], ok: affirms(lower, expected.trend.says) && !affirms(lower, expected.trend.denies) }] : [])
   ];
+  if (checks.some((check) => check.told === 'unclear')) return { verdict: 'unclear', why: 'names it, and says "no" or the like: read it' };
   // Nothing to hold an answer against is no reason to call it right.
   if (checks.length === 0) return { verdict: 'missed', why: 'nothing to mark it by' };
   const missing = checks.filter((check) => !check.ok);
   if (missing.length === 0) return { verdict: 'right', why: '' };
   const why = `expected ${missing.map((check) => check.what).join(', ')}`;
   if (missing.length < checks.length) return { verdict: 'partly', why };
-  // "There is no wind sensor alarm" is no way of saying that it cannot tell.
+  // "No active alarms on any sensor" is no way of saying that it cannot tell.
   const denied = Boolean(expected.reported) && /(?:\bno|\bnot any|n't any)(?:\s+[^\s.,;:]+){0,5}?\s+(?:alarm|alert|warning|finding)s?\b(?!\s+(?:data|information|status))/.test(lower);
   return { verdict: unavailable && !denied ? 'missed' : 'wrong', why };
 }

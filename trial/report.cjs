@@ -9,7 +9,7 @@ const BAR = {
 };
 
 const METHODS = { today: 'Today (ticked paths)', everything: 'Everything ticked', lookup: 'Lookups' };
-const VERDICTS = ['right', 'partly', 'missed', 'wrong', 'failed'];
+const VERDICTS = ['right', 'partly', 'missed', 'wrong', 'failed', 'unclear'];
 
 const median = (values) => {
   const sorted = values.filter(Number.isFinite).sort((a, b) => a - b);
@@ -79,12 +79,13 @@ const plain = (text) => String(text ?? '').replace(/\s*\n\s*/g, ' ').replace(/[\
  * The rows of questions that can be set side by side: every method was asked,
  * and the two that lookups have to beat gave an answer. One that broke down is
  * no weaker for it, only not measured. Lookups breaking down stays in: it
- * counts against them.
+ * counts against them. An answer a person has to read first counts for no way,
+ * so its question is left out until then.
  */
 function matchedRows(rows, methods) {
   const answered = new Map();
   for (const row of rows) {
-    if (row.verdict === 'failed' && row.method !== 'lookup') continue;
+    if (row.verdict === 'unclear' || (row.verdict === 'failed' && row.method !== 'lookup')) continue;
     answered.set(row.key, new Set([...(answered.get(row.key) || []), row.method]));
   }
   return rows.filter((row) => methods.every((method) => (answered.get(row.key) || new Set()).has(method)));
@@ -100,20 +101,22 @@ function reportText({ rows: all, facts, methods = Object.keys(METHODS), finished
   const unasked = finished ? questions.filter(({ key }) => !answered.has(key)) : [];
   const asked = answered.size + unasked.length;
   const dropped = asked - new Set(rows.map((row) => row.key)).size;
+  const unclear = all.filter((row) => row.verdict === 'unclear').length;
   const sums = Object.fromEntries(methods.map((method) => [method, summarize(rows, method)]));
   const out = ['# Lookup trial', '', ...facts.map((fact) => `- ${plain(fact)}`), ''];
 
   if (!finished) {
     out.push(`**No verdict: still running, or stopped after ${all.length} answers.**`, '');
   } else if (methods.length === Object.keys(METHODS).length && dropped > asked * BAR.mostLeftOut) {
-    out.push(`**No verdict: ${dropped} of ${asked} questions were not answered every way. Run it again.**`, '');
+    out.push(`**No verdict: ${dropped} of ${asked} questions were not answered every way, or are still to be read.${unclear > 0 ? '' : ' Run it again.'}**`, '');
   } else if (methods.length === Object.keys(METHODS).length && rows.length > 0) {
     const { checks, advice } = judge(sums.today, sums.lookup, sums.everything);
     out.push(`**${advice}**`, '');
     out.push(...checks.map((check) => `- ${check.ok ? '✅' : '❌'} ${check.text}`), '');
   }
 
-  if (dropped > 0) out.push(`${dropped} question${dropped === 1 ? '' : 's'} not answered every way ${dropped === 1 ? 'is' : 'are'} left out of this table.`, '');
+  if (dropped > 0) out.push(`${dropped} question${dropped === 1 ? '' : 's'} not answered every way, or still to be read, ${dropped === 1 ? 'is' : 'are'} left out of this table.`, '');
+  if (unclear > 0) out.push(`**${unclear} answer${unclear === 1 ? '' : 's'} to read:** marked "unclear" below. In results.json, change ${unclear === 1 ? 'its' : 'each'} \`verdict\` to right, partly or wrong, then make this report again with \`--report\`.`, '');
   out.push(`| | ${methods.map((method) => METHODS[method]).join(' | ')} |`, `|---|${methods.map(() => '---:|').join('')}`);
   const row = (label, pick) => out.push(`| ${label} | ${methods.map((method) => pick(sums[method]) ?? '–').join(' | ')} |`);
   row('Questions', (sum) => sum.asked);
