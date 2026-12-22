@@ -43,6 +43,7 @@ const HELP = `Usage: node trial/run.mjs [options]
   --only <method>     today, everything or lookup
   --history <on|off>  History in today's method (default: the plugin's own setting)
   --out <folder>      Where the report goes (default trial-results)
+  --report <folder>   Make report.md again from the results.json of a run, and ask nothing
   --demo              A made-up boat instead of a server
   --readings <n>      How many readings the made-up boat has (default 142)
   --allow-http        Trust the network: the login and the model address may cross it unencrypted
@@ -190,10 +191,15 @@ async function main() {
     options: {
       signalk: { type: 'string' }, ollama: { type: 'string' }, model: { type: 'string' }, paths: { type: 'string' },
       questions: { type: 'string' }, count: { type: 'string', default: '20' }, only: { type: 'string' }, history: { type: 'string' }, 'history-url': { type: 'string' },
-      out: { type: 'string', default: 'trial-results' }, demo: { type: 'boolean' }, 'allow-http': { type: 'boolean' }, readings: { type: 'string' }, help: { type: 'boolean' }
+      out: { type: 'string', default: 'trial-results' }, demo: { type: 'boolean' }, 'allow-http': { type: 'boolean' }, readings: { type: 'string' }, report: { type: 'string' }, help: { type: 'boolean' }
     }
   });
   if (args.help) return console.log(HELP);
+  if (args.report) {
+    const kept = JSON.parse(await readFile(path.join(args.report, 'results.json'), 'utf8'));
+    await writeWhole(path.join(args.report, 'report.md'), reportText(kept));
+    return console.log(`Report: ${path.join(args.report, 'report.md')}`);
+  }
   if (args.only && !METHODS.includes(args.only)) throw new Error(`--only is one of ${METHODS.join(', ')}.`);
   if (args.history && !['on', 'off'].includes(args.history)) throw new Error('--history is on or off.');
   const count = wholeNumber(args.count, '--count', 1);
@@ -291,9 +297,10 @@ async function main() {
     const folder = await makeRunFolder(args.out);
     const methods = METHODS.filter((name) => !args.only || name === args.only);
     const chosen = questions.map(({ id, question }) => ({ key: id, question }));
-    // Both files are made from the same answers, and say how many those are.
+    // The results first: the report can be made from them again (--report), so
+    // stopping between the two loses nothing.
     const save = async (finished) => {
-      await writeWhole(path.join(folder, 'results.json'), JSON.stringify({ finished, answers: rows.length, facts, questions: chosen, rows }, null, 2));
+      await writeWhole(path.join(folder, 'results.json'), JSON.stringify({ finished, answers: rows.length, facts, methods, questions: chosen, rows }, null, 2));
       await writeWhole(path.join(folder, 'report.md'), reportText({ rows, facts, methods, finished, questions: chosen }));
     };
 

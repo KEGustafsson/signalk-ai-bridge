@@ -153,8 +153,8 @@ function reportText({ rows: all, facts, methods = Object.keys(METHODS), finished
     for (const item of looked) {
       // Nothing looked up is fine for what the model was told to start with,
       // and worth seeing for anything else, whatever the answer claims.
-      const calls = item.lookups.map((call) => `\`${call.name}(${JSON.stringify(call.args)})\``).join(', ') || '*nothing looked up*';
-      out.push(`- ${item.question} → ${calls}`);
+      const calls = item.lookups.map((call) => plain(`${call.name}(${JSON.stringify(call.args)})`)).join(', ') || '*nothing looked up*';
+      out.push(`- ${plain(item.question)} → ${calls}`);
     }
   }
   return `${out.join('\n')}\n`;

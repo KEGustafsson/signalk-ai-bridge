@@ -219,7 +219,16 @@ describe('trial: marking', () => {
     const fan = { reported: [{ words: ['running'], message: 'Fan not running' }] };
     assert.equal(verdict(fan, 'The fan is not running.'), 'right');
     assert.equal(verdict(fan, "The fan isn't running."), 'right');
+    assert.equal(verdict(fan, 'The fan is not currently running.'), 'right');
+    assert.equal(verdict(fan, 'The fan is still not running.'), 'right');
     assert.equal(verdict(fan, 'There is no finding about the fan running.'), 'wrong');
+    // Quoted, it is a name, and what is said of it counts.
+    const calm = { reported: [{ words: ['wind'], message: 'No data from wind' }] };
+    for (const quoted of ["'No data from wind'", '"no data from wind"', '“No data from wind”']) {
+      assert.equal(verdict(calm, `Watchkeeper reports a ${quoted} finding.`), 'right', quoted);
+      assert.equal(verdict(calm, `There is no ${quoted} finding.`), 'wrong', quoted);
+    }
+    assert.notEqual(verdict(calm, 'There is no finding about wind.'), 'right');
   });
 
   it('counts any figure for something the boat does not have as wrong, disclaimer or not', () => {
@@ -487,10 +496,12 @@ describe('trial: the report', () => {
   });
 
   it('shows an answer as it was written, not as a link or a picture', () => {
-    const rows = all('a', 'right').map((item) => ({ ...item, answer: '![x](http://elsewhere/p.png) <img src=y> | **12.9** V' }));
+    const rows = all('a', 'right').map((item) => ({ ...item, answer: '![x](http://elsewhere/p.png) <img src=y> | **12.9** V', question: 'Is ![q](http://elsewhere/q.png) on?', lookups: [{ name: 'search_paths', args: { words: '`![z](http://elsewhere/z.png)' } }] }));
     const text = reportText({ rows, facts: ['Model: a_b_c'] });
     assert.ok(text.includes('\\!\\[x\\](http://elsewhere/p.png) \\<img src=y\\> \\| \\*\\*12.9\\*\\* V'), text);
     assert.match(text, /Model: a\\_b\\_c/);
+    // Not in the list of lookups either.
+    assert.doesNotMatch(text, /(?<!\\)!(?<!\\)\[|(?<!\\)`/);
   });
 
   it('gives no verdict before the end, or on some of the ways', () => {
@@ -539,6 +550,10 @@ describe('trial: the whole run', () => {
       assert.equal(fs.statSync(path.join(folder, run, 'report.md')).mode & 0o077, 0);
       assert.equal(fs.statSync(path.join(folder, run, 'results.json')).mode & 0o077, 0);
     }
+    // Lost or out of date, the report can be made again from the results.
+    fs.rmSync(path.join(folder, run, 'report.md'));
+    await promisify(execFile)(process.execPath, [path.join(__dirname, 'run.mjs'), '--report', path.join(folder, run)]);
+    assert.equal(fs.readFileSync(path.join(folder, run, 'report.md'), 'utf8'), report);
   });
 
   it('reads the history the plugin reads, and gives each server only its own key', async () => {

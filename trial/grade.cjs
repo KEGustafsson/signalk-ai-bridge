@@ -158,7 +158,10 @@ function reports(text, { words, message = '' }) {
   // alarm that is said not to be there; any other one denies.
   const lacking = [...message.toLowerCase().matchAll(/\b(?:no|not|never|without)\s+([\p{L}\p{N}]+)/gu)].map((match) => match[1]);
   if (lacking.length > 0) {
-    text = text.replace(new RegExp(`(?:\\b(?:no|not|never|without)|n't)(?=\\s+(?:${lacking.join('|')})\\b(?!(?:\\s+[^\\s.,;:]+){0,3}\\s+(?:alarm|alert|warning|finding)))`, 'gu'), ' ');
+    // Quoted, it is its name, whatever is said of it: "a 'No wind data' finding".
+    const quoted = new RegExp(`(?<=["'\`‘“«])${(message.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).join('[^\\p{L}\\p{N}]+')}`, 'gu');
+    text = text.replace(quoted, (name) => name.replace(/\b(?:no|not|never|without)\b/g, ' '));
+    text = text.replace(new RegExp(`(?:\\b(?:no|not|never|without)|n't)(?=\\s+(?:(?:currently|presently|now|still|actually|really|yet|at all)\\s+)?(?:${lacking.join('|')})\\b(?!(?:\\s+[^\\s.,;:]+){0,3}\\s+(?:alarm|alert|warning|finding)))`, 'gu'), ' ');
   }
   return words.some((word) =>
     [...text.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])${word}`, 'gu'))].some(({ index }) => {
@@ -293,7 +296,7 @@ function grade(expected, answer, { question = '', readings = [] } = {}) {
   const why = `expected ${missing.map((check) => check.what).join(', ')}`;
   if (missing.length < checks.length) return { verdict: 'partly', why };
   // "There is no wind sensor alarm" is no way of saying that it cannot tell.
-  const denied = Boolean(expected.reported) && /(?:\bno|\bnot any|n't any)(?:\s+[^\s.,;:]+){0,5}?\s+(?:alarm|alert|warning)s?\b(?!\s+(?:data|information|status))/.test(lower);
+  const denied = Boolean(expected.reported) && /(?:\bno|\bnot any|n't any)(?:\s+[^\s.,;:]+){0,5}?\s+(?:alarm|alert|warning|finding)s?\b(?!\s+(?:data|information|status))/.test(lower);
   return { verdict: unavailable && !denied ? 'missed' : 'wrong', why };
 }
 

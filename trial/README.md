@@ -92,7 +92,8 @@ the answer should hold, or says that the boat has no such thing:
 ## Read the result
 
 The report goes to `trial-results/<time>/report.md`, with the raw answers in
-`results.json` beside it. **It holds your boat's data, its position included**, so
+`results.json` beside it. If a run was stopped before its report was up to date,
+`node trial/run.mjs --report trial-results/<time>` makes it again. **It holds your boat's data, its position included**, so
 look before you share it. Only your user can read the folder, and it is not
 committed.
 
