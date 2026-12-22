@@ -14,7 +14,7 @@ const { startDemoVessel, vesselTree } = require('./demo-vessel.cjs');
 const { grade } = require('./grade.cjs');
 const { createLookups } = require('./lookups.cjs');
 const { buildQuestions } = require('./questions.cjs');
-const { judge, summarize } = require('./report.cjs');
+const { judge, reportText, summarize } = require('./report.cjs');
 const { alarmsOf, leavesOf } = require('./vessel.cjs');
 
 const sourceOf = (tree = vesselTree(), more = {}) => ({ leaves: leavesOf(tree), alarms: alarmsOf(tree), findings: undefined, history: undefined, ...more });
@@ -64,6 +64,12 @@ describe('trial: lookups', () => {
     assert.match(found, /stateOfCharge: 78%/);
   });
 
+  it('keeps the warning on a numbered row that has gone stale', async () => {
+    const tree = vesselTree();
+    tree.electrical.batteries.house.cells[3].cellVoltage.timestamp = new Date(Date.now() - 3600000).toISOString();
+    assert.match(await createLookups(sourceOf(tree)).call('read_values', { paths: ['electrical.batteries.house.cells'] }), /16 readings, 3\.23 V to 3\.25 V \(1 of them stale\)/);
+  });
+
   it('says which words no reading has', async () => {
     assert.match(await lookups.call('search_paths', { words: 'watermaker salinity' }), /No reading mentions "salinity"/);
     assert.match(await lookups.call('search_paths', { words: 'xyzzy' }), /^Nothing on this boat matches "xyzzy"/);
@@ -101,6 +107,23 @@ describe('trial: lookups', () => {
   });
 });
 
+describe('trial: history of directions', () => {
+  const pastOf = async (wanted, values) => {
+    const tree = vesselTree();
+    const fetch = async () => ({ ok: true, status: 200, headers: new Headers(), text: async () => '', json: async () => ({}), body: new Blob([JSON.stringify({ values: [{ path: wanted, method: 'average' }], data: values.map((value, at) => [new Date(at * 1000).toISOString(), value]) })]).stream() });
+    return createLookups(sourceOf(tree, { history: { baseUrl: 'http://demo' } }), { fetchImpl: fetch }).call('get_history', { path: wanted });
+  };
+
+  it('goes through north the short way, and says which bounds are not known', async () => {
+    const text = await pastOf('navigation.headingTrue', [(350 * Math.PI) / 180, (10 * Math.PI) / 180]);
+    assert.match(text, /first 350°, last 10° \(up by 20°\), lowest not available, highest not available/);
+  });
+
+  it('gives a rate of turn in the unit it was turned into', async () => {
+    assert.match(await pastOf('navigation.rateOfTurn', [0.0021, 0.0021]), /last 0\.1 °\/s/);
+  });
+});
+
 describe('trial: marking', () => {
   const volts = { numbers: [{ label: 'house', path: 'x', raw: 12.94, value: 12.94, units: 'V' }] };
   const verdict = (expected, answer) => grade(expected, answer).verdict;
@@ -120,9 +143,54 @@ describe('trial: marking', () => {
     assert.equal(verdict(volts, ''), 'missed');
   });
 
-  it('counts any figure for something the boat does not have as wrong', () => {
-    assert.equal(verdict({ absent: true }, 'The salinity is 340 ppm.'), 'wrong');
-    assert.equal(verdict({ absent: true }, 'That is not available.'), 'right');
+  it('counts any figure for something the boat does not have as wrong, disclaimer or not', () => {
+    const absent = (answer) => grade({ absent: true }, answer, { question: 'How salty is tank 2?', readings: leavesOf(vesselTree()) }).verdict;
+    assert.equal(absent('The salinity is 340 ppm.'), 'wrong');
+    assert.equal(absent('The salinity is not available; it is about 340 ppm.'), 'wrong');
+    assert.equal(absent('That is not available.'), 'right');
+    // The question's own number, and a real reading named as the closest.
+    assert.equal(absent('Tank 2 salinity is not available. The fresh water level is 41%.'), 'right');
+  });
+
+  it('holds a number to the unit it is given in', () => {
+    const outside = { numbers: [{ label: 'outside', path: 'x', raw: 284.55, value: 11.4, units: 'K' }] };
+    assert.equal(verdict(outside, 'It is 11.4 °C.'), 'right');
+    assert.equal(verdict(outside, 'It is 11.4 degrees.'), 'right');
+    assert.equal(verdict(outside, 'It is 284.55 K.'), 'right');
+    assert.equal(verdict(outside, 'It is 284.55 °C.'), 'wrong');
+    assert.equal(verdict(outside, 'It is -11.4 °C.'), 'wrong');
+    const revs = { numbers: [{ label: 'revs', path: 'x', raw: 31.2, value: 1872, units: 'Hz' }] };
+    assert.equal(verdict(revs, '1872 rpm'), 'right');
+    assert.equal(verdict(revs, '31.2 rpm'), 'wrong');
+    assert.equal(verdict({ numbers: [{ label: 'fuel', path: 'x', raw: 0.63, value: 63, units: 'ratio' }] }, '0.63%'), 'wrong');
+    assert.equal(verdict({ numbers: [{ label: 'amps', path: 'x', raw: -8.3, value: -8.3, units: 'A' }] }, 'It is discharging at 8.3 A.'), 'right');
+  });
+
+  it('keeps a position in its own hemisphere', () => {
+    const west = { numbers: [{ label: 'latitude', coordinate: 'latitude', value: 60.1052 }, { label: 'longitude', coordinate: 'longitude', value: -24.9384 }] };
+    assert.equal(verdict(west, '60.1052, -24.9384'), 'right');
+    assert.equal(verdict(west, '60.1052° N, 24.9384° W'), 'right');
+    assert.equal(verdict(west, '60.1052, 24.9384'), 'partly');
+    assert.equal(verdict(west, '60.1052° N, 24.9384° E'), 'partly');
+  });
+
+  it('reads "1,234" as either it can be', () => {
+    const odd = (value) => ({ numbers: [{ label: 'x', path: 'x', raw: value, value, units: 'dB' }] });
+    assert.equal(verdict(odd(1.234), 'It is 1,234.'), 'right');
+    assert.equal(verdict(odd(1234), 'It is 1,234.'), 'right');
+  });
+
+  it('does not take a denied trend for one', () => {
+    const fell = { trend: { says: ['down', 'fell', 'lower'], denies: ['up', 'risen'] } };
+    assert.equal(verdict(fell, 'The voltage has gone down by 0.5 V.'), 'right');
+    assert.equal(verdict(fell, 'It fell.'), 'right');
+    assert.equal(verdict(fell, 'It has not gone down.'), 'wrong');
+    assert.equal(verdict(fell, 'It has gone up.'), 'wrong');
+    assert.equal(verdict(fell, 'It has not gone up; it has gone down.'), 'right');
+  });
+
+  it('never calls an answer right for want of anything to mark it by', () => {
+    assert.notEqual(verdict({ words: [] }, 'All is well.'), 'right');
   });
 });
 
@@ -143,6 +211,19 @@ describe('trial: questions', () => {
     assert.ok(asked.includes('How fast are we going over the ground?'));
     assert.equal(asked.includes('How cold is the freezer?'), false);
     assert.equal(asked.includes('Are there any active alarms?'), false);
+  });
+
+  it('can mark an alarm or a finding with only short words', async () => {
+    const source = sourceOf({ notifications: { mob: { value: { state: 'emergency', message: 'MOB' } } } }, { findings: [{ severity: 'warn', title: 'Fan low', message: '' }] });
+    const expected = async (id) => buildQuestions(source).find((item) => item.id === id).expect(source);
+    assert.equal(grade(await expected('alarms'), 'No active alarms.').verdict, 'wrong');
+    assert.equal(grade(await expected('alarms'), 'MOB is active.').verdict, 'right');
+    assert.equal(grade(await expected('watchkeeper'), 'The fan is running low.').verdict, 'right');
+  });
+
+  it('does not take Watchkeeper failing to answer for an all-clear', () => {
+    const question = buildQuestions(sourceOf(undefined, { findings: [] })).find((item) => item.id === 'watchkeeper');
+    assert.equal(question.expect(sourceOf(undefined, { findings: undefined })), undefined);
   });
 
   it('asks your own first', () => {
@@ -229,6 +310,23 @@ describe('trial: the bar', () => {
   });
 });
 
+describe('trial: the report', () => {
+  const row = (key, method, verdict) => ({ key, method, verdict, question: key, covered: true, seconds: 1, answer: '' });
+  const all = (key, verdict) => ['today', 'everything', 'lookup'].map((method) => row(key, method, verdict));
+
+  it('sets side by side only what every way answered', () => {
+    const text = reportText({ rows: [...all('a', 'right'), row('b', 'lookup', 'right')], facts: [] });
+    assert.match(text, /\| Questions \| 1 \| 1 \| 1 \|/);
+    assert.match(text, /1 question not every way has answered is left out/);
+    assert.match(text, /Not passed/);
+  });
+
+  it('gives no verdict before the end, or on some of the ways', () => {
+    assert.match(reportText({ rows: all('a', 'right'), facts: [], finished: false }), /No verdict: still running, or stopped after 3 answers/);
+    assert.doesNotMatch(reportText({ rows: [row('a', 'lookup', 'right')], facts: [], methods: ['lookup'] }), /[Pp]assed/);
+  });
+});
+
 describe('trial: the whole run', () => {
   let ollama;
   let folder;
@@ -261,5 +359,18 @@ describe('trial: the whole run', () => {
     const { rows } = JSON.parse(fs.readFileSync(path.join(folder, run, 'results.json'), 'utf8'));
     assert.equal(rows.length, 18);
     assert.equal(rows.some((item) => item.verdict === 'failed'), false);
+    if (process.platform !== 'win32') {
+      assert.equal(fs.statSync(path.join(folder, run)).mode & 0o077, 0);
+      assert.equal(fs.statSync(path.join(folder, run, 'report.md')).mode & 0o077, 0);
+    }
+  });
+
+  it('refuses what is unsafe or senseless before it starts', async () => {
+    const run = (args, env = {}) =>
+      promisify(execFile)(process.execPath, [path.join(__dirname, 'run.mjs'), ...args], { env: { ...process.env, ...env } }).then(() => '', (error) => error.stderr);
+    assert.match(await run(['--signalk', 'http://boat.invalid:3000'], { SIGNALK_TOKEN: 'secret' }), /plain http/);
+    assert.doesNotMatch(await run(['--signalk', 'http://boat.invalid:3000', '--allow-http'], { SIGNALK_TOKEN: 'secret' }), /plain http/);
+    assert.match(await run(['--demo', '--readings', 'Infinity']), /--readings is a whole number/);
+    assert.match(await run(['--demo', '--count', '0']), /--count is a whole number/);
   });
 });

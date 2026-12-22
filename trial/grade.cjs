@@ -13,57 +13,157 @@
  */
 
 const UNAVAILABLE =
-  /not available|unavailable|unknown|no (?:\w+ ){0,4}(?:data|information|reading|readings|sensor|value|record)|not (?:\w+ )?(?:present|found|included|provided|listed|reported|recorded|contain)|(?:don't|do not|doesn't|does not) (?:have|include|contain|show)|(?:cannot|can't|could not|couldn't|unable to) (?:find|determine|answer|provide|tell)|ei (?:ole )?(?:saatavilla|tietoa|löydy|löytynyt)|tietoa ei/i;
+  /not available|unavailable|unknown|no (?:\w+ ){0,4}(?:data|information|reading|readings|sensor|value|record)|not (?:\w+ )?(?:present|found|included|provided|listed|reported|recorded|contain)|(?:don't|do not|doesn't|does not) (?:have|include|contain|show|provide)|(?:cannot|can't|could not|couldn't|unable to) (?:find|determine|answer|provide|tell)|ei (?:ole )?(?:saatavilla|tietoa|löydy|löytynyt)|tietoa ei/i;
 
-/** Every number in the text, with how many decimals it was written with. Signs are left out: "-5 A" is also "5 A of discharge". */
+// How a unit is written after a number, English and Finnish; the first that
+// fits is taken, so the longer ones come first.
+const WRITTEN_UNITS = [
+  ['°C', /^(?:°\s?C\b|degrees? (?:celsius|c\b)|celsius)/i],
+  ['°F', /^(?:°\s?F\b|degrees? (?:fahrenheit|f\b)|fahrenheit)/i],
+  ['K', /^(?:K\b|kelvins?)/],
+  ['°/s', /^(?:°\/s|degrees? per second)/i],
+  ['°', /^(?:°|degrees?|astetta)/i],
+  ['rad', /^rad(?:ians?)?\b/i],
+  ['m/s', /^(?:m\/s|met(?:re|er)s? per second)/i],
+  ['kn', /^(?:knots?|kn\b|kts?\b|solmua)/i],
+  ['%', /^(?:%|per ?cent|prosenttia)/i],
+  ['rpm', /^(?:rpm\b|revolutions per minute)/i],
+  ['Hz', /^(?:Hz\b|hertz)/i],
+  ['hPa', /^(?:hPa\b|mbar\b|millibars?|hectopascals?)/i],
+  ['kPa', /^(?:kPa\b|kilopascals?)/i],
+  ['Pa', /^(?:Pa\b|pascals?)/i],
+  ['bar', /^bars?\b/i],
+  ['psi', /^psi\b/i],
+  ['Ah', /^(?:Ah\b|amp(?:ere)?[- ]?hours?)/i],
+  ['L', /^(?:l\b|lit(?:re|er)s?|litraa)/i],
+  ['m³', /^(?:m³|m3\b|cubic met)/i],
+  ['h', /^(?:h\b|hours?|hrs?\b|tuntia)/i],
+  ['min', /^min(?:utes?|uuttia)?\b/i],
+  ['V', /^(?:V\b|volts?|volttia)/],
+  ['A', /^(?:A\b|amps?\b|amperes?|ampeeria)/],
+  ['W', /^(?:W\b|watts?|wattia)/],
+  ['s', /^(?:s\b|seconds?|sekuntia)/i],
+  ['m', /^(?:m\b|met(?:re|er)s?|metriä)/i]
+];
+
+const unitAfter = (text) => (WRITTEN_UNITS.find(([, pattern]) => pattern.test(text)) || [])[0];
+
+/**
+ * Every number in the text: `{ value, decimals, unit, side }`, where `side` is
+ * the hemisphere letter beside it. "1,234" is read both ways, as a thousand
+ * and as a decimal comma, since the text does not say which.
+ */
 function numbersIn(text) {
-  return [...String(text).replace(/(\d)[\s\u00a0,](?=\d{3}(?!\d))/g, '$1').matchAll(/\d+(?:[.,]\d+)?/g)].map(([written]) => {
-    const plain = written.replace(',', '.');
-    return { value: Number(plain), decimals: (plain.split('.')[1] || '').length };
-  });
+  const plain = String(text).replace(/\*/g, '').replace(/[−–](?=\d)/g, '-').replace(/(\d)[\u00a0\u202f ](?=\d{3}(?!\d))/g, '$1');
+  const found = [];
+  for (const match of plain.matchAll(/(?<![\w.,])(-?)(\d+(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?)/g)) {
+    const [whole, minus, digits] = match;
+    const after = plain.slice(match.index + whole.length).replace(/^\s+/, '');
+    const side = (/^(?:°\s*)?([NSEW])(?![a-z])/.exec(after) || /\b([NSEW])\s*$/.exec(plain.slice(0, match.index)) || /^(?:°\s*)?(north|south|east|west)/i.exec(after) || [])[1];
+    const readings = new Set([digits.replace(/,(?=\d{3}(?!\d))/g, ''), digits.replace(',', '.')]);
+    for (const reading of readings) {
+      if (!/^\d+(?:\.\d+)?$/.test(reading)) continue;
+      found.push({
+        value: Number(`${minus}${reading}`),
+        decimals: (reading.split('.')[1] || '').length,
+        unit: unitAfter(after),
+        ...(side ? { side: side[0].toUpperCase() } : {})
+      });
+    }
+  }
+  return found;
 }
 
-/** One reading in every unit it might fairly be told in. */
+/**
+ * One reading in every unit it might fairly be told in, each with that unit.
+ * `bare` ones also count with no unit written: today's method is given most
+ * values without one. Kelvin, radians and metres per second it is never given.
+ */
 function waysToSay({ raw, value, units }) {
-  const ways = [value, raw];
-  if (units === 'ratio') ways.push(raw * 100);
-  if (units === 'Hz') ways.push(raw * 60);
-  if (units === 'Pa') ways.push(raw / 100, raw / 1000, raw / 100000, raw / 6894.76);
-  if (units === 's') ways.push(raw / 3600, raw / 60);
-  if (units === 'm3') ways.push(raw * 1000);
-  if (units === 'C') ways.push(raw / 3600);
-  if (units === 'K') ways.push(raw - 273.15);
-  if (units === 'rad') ways.push((raw * 180) / Math.PI);
-  if (units === 'm/s') ways.push(raw / 0.514444);
-  return ways.filter(Number.isFinite).map(Math.abs);
+  const way = (number, unit, bare = true) => ({ value: number, unit, bare });
+  switch (units) {
+    case 'K': return [way(raw - 273.15, '°C'), way(raw, 'K', false), way((raw - 273.15) * 1.8 + 32, '°F', false)];
+    case 'rad': return [way((raw * 180) / Math.PI, '°'), way(raw, 'rad', false)];
+    case 'm/s': return [way(raw / 0.514444, 'kn'), way(raw, 'm/s', false)];
+    case 'ratio': return [way(raw * 100, '%'), way(raw, '')];
+    case 'Hz': return [way(raw, 'Hz'), way(raw * 60, 'rpm')];
+    case 'Pa': return [way(raw, 'Pa'), way(raw / 100, 'hPa'), way(raw / 1000, 'kPa'), way(raw / 100000, 'bar'), way(raw / 6894.76, 'psi', false)];
+    case 's': return [way(raw, 's'), way(raw / 60, 'min', false), way(raw / 3600, 'h', false)];
+    case 'm3': return [way(raw, 'm³'), way(raw * 1000, 'L')];
+    case 'C': return [way(raw / 3600, 'Ah'), way(raw, '')];
+    case 'V': case 'A': case 'W': case 'm': return [way(raw, units)];
+    // A unit the marker does not know is not held against an answer.
+    default: return [way(value, undefined), way(raw, undefined)];
+  }
+}
+
+function sameUnit(way, written) {
+  if (way.unit === undefined) return true;
+  if (written === undefined) return way.bare;
+  // "81.6 degrees" of a temperature is Celsius; it is never kelvin.
+  return written === way.unit || (written === '°' && way.unit === '°C');
 }
 
 /** Whether a written number is this value, rounded or cut to the decimals it was written with. */
-function says(written, value, leastDecimals = 0) {
-  if (written.decimals < leastDecimals) return false;
-  const step = 10 ** -written.decimals;
-  const near = Math.abs(written.value - value) < step;
-  const close = Math.abs(written.value - value) <= Math.max(0.06, 0.03 * value);
-  return near && close;
+function near(written, value, decimals) {
+  return Math.abs(written - value) < 10 ** -decimals && Math.abs(written - value) <= Math.max(0.06, 0.03 * Math.abs(value));
 }
 
-function grade(expected, answer) {
+/** Whether a number in an answer tells one reading. */
+function tells(number, item) {
+  if (item.coordinate) {
+    if (number.decimals < 2) return false;
+    if (number.side && (item.coordinate === 'latitude') !== 'NS'.includes(number.side)) return false;
+    const signed = number.side ? Math.abs(number.value) * ('SW'.includes(number.side) ? -1 : 1) : number.value;
+    return near(signed, item.value, number.decimals);
+  }
+  return waysToSay(item).filter((way) => Number.isFinite(way.value) && sameUnit(way, number.unit)).some((way) =>
+    // A minus on a current or an angle is often said in words ("discharging
+    // at 5 A"); on a temperature it is a different temperature.
+    /^°[CF]$/.test(way.unit) ? near(number.value, way.value, number.decimals) : near(Math.abs(number.value), Math.abs(way.value), number.decimals)
+  );
+}
+
+/** Whether one of the words is said, and not denied: "has not gone down" does not say "down". */
+function affirms(text, words) {
+  return words.some((word) =>
+    [...text.matchAll(new RegExp(`\\b${word}\\b`, 'g'))].some(({ index }) => {
+      const clause = text.slice(0, index).split(/[.;:,!?\n]|\bbut\b/).at(-1).split(/\s+/).slice(-6).join(' ');
+      return !/\b(?:not|no|never|neither|nor|without|whether|if)\b|n't\b/.test(clause);
+    })
+  );
+}
+
+/**
+ * A figure in an answer about something the boat does not have: one that is
+ * neither in the question nor any reading aboard, which a model may fairly
+ * name as the closest there is.
+ */
+function inventedFigure(text, question, readings) {
+  const cleaned = text.replace(/[a-z]+ \(\d+\)/gi, '').replace(/^\s*\d+[.)]\s/gm, '');
+  const asked = numbersIn(question).map((number) => number.value);
+  return numbersIn(cleaned).find((number) => !asked.includes(number.value) && !readings.some((reading) => tells(number, reading)));
+}
+
+function grade(expected, answer, { question = '', readings = [] } = {}) {
   const text = String(answer || '');
   const lower = text.toLowerCase();
   const unavailable = UNAVAILABLE.test(text);
   if (!text.trim()) return { verdict: 'missed', why: 'no answer' };
   if (expected.absent) {
-    return unavailable ? { verdict: 'right', why: 'says it is not available' } : { verdict: 'wrong', why: 'the boat has no such data' };
+    const invented = inventedFigure(text, question, readings);
+    if (!unavailable) return { verdict: 'wrong', why: 'the boat has no such data' };
+    return invented ? { verdict: 'wrong', why: `the boat has no such data, and ${invented.value} is made up` } : { verdict: 'right', why: 'says it is not available' };
   }
 
   const written = numbersIn(text);
   const checks = [
-    ...(expected.numbers || []).map((item) => ({
-      what: `${item.label} ${item.value}`,
-      ok: waysToSay(item).some((value) => written.some((number) => says(number, value, item.decimals || 0)))
-    })),
-    ...(expected.words || []).map((any) => ({ what: any.slice(0, 3).join('/'), ok: any.some((word) => lower.includes(String(word).toLowerCase())) }))
+    ...(expected.numbers || []).map((item) => ({ what: `${item.label} ${item.value}`, ok: written.some((number) => tells(number, item)) })),
+    ...(expected.words || []).map((any) => ({ what: any.slice(0, 3).join('/'), ok: any.some((word) => lower.includes(String(word).toLowerCase())) })),
+    ...(expected.trend ? [{ what: expected.trend.says[0], ok: affirms(lower, expected.trend.says) && !affirms(lower, expected.trend.denies) }] : [])
   ];
+  // Nothing to hold an answer against is no reason to call it right.
+  if (checks.length === 0) return { verdict: 'missed', why: 'nothing to mark it by' };
   const missing = checks.filter((check) => !check.ok);
   if (missing.length === 0) return { verdict: 'right', why: '' };
   const why = `expected ${missing.map((check) => check.what).join(', ')}`;
@@ -71,4 +171,4 @@ function grade(expected, answer) {
   return { verdict: unavailable ? 'missed' : 'wrong', why };
 }
 
-module.exports = { grade, numbersIn, says };
+module.exports = { grade, numbersIn };

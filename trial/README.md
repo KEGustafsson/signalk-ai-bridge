@@ -49,13 +49,20 @@ Then, on the Signal K machine:
 node trial/run.mjs
 ```
 
-From another computer, add `--signalk http://<address>:3000`. To see it work
+From another computer, say where both servers are. A login token is only sent
+over https, unless you add `--allow-http` on a network you trust:
+
+```bash
+node trial/run.mjs --signalk https://<address>:3443 --ollama http://<address>:11434
+```
+
+To see it work
 without a boat, use `--demo`: it needs only the model. `--readings 600` makes the
 made-up boat as large as yours.
 
 Leave the plugin alone while it runs, so that the two do not wait for each other
 on the GPU. The report is rewritten after every answer, so stopping early keeps
-what is done.
+what is done, without a verdict.
 
 | Option | |
 | --- | --- |
@@ -65,6 +72,7 @@ what is done.
 | `--history on` / `off` | History in today's method, whatever the plugin is set to |
 | `--only lookup` | One method alone: `today`, `everything` or `lookup` |
 | `--ollama <url>`, `--model <name>` | Instead of the plugin's own settings |
+| `--allow-http` | Send the login token to another computer unencrypted |
 
 Your own questions are the most telling ones. Each names the paths whose values
 the answer should hold, or says that the boat has no such thing:
@@ -80,7 +88,8 @@ the answer should hold, or says that the boat has no such thing:
 
 The report goes to `trial-results/<time>/report.md`, with the raw answers in
 `results.json` beside it. **It holds your boat's data, its position included**, so
-look before you share it. The folder is not committed.
+look before you share it. Only your user can read the folder, and it is not
+committed.
 
 Each answer is marked:
 
@@ -109,6 +118,8 @@ so: that is a change you can make in the panel now.
 - One run is about twenty answers. A difference of one or two can be chance.
 - The plugin does not report its **Instructions to the model** setting, so all
   three run with the default ones.
+- With a history server of its own, the plugin's key for it is not known here: put
+  it in `SIGNALK_AI_BRIDGE_HISTORY_API_KEY`.
 - The lookups also give values in friendlier units (bar, litres, %) than today's
   method. That is part of what is being tried, not of looking things up.
 - Speed is only meaningful on the computer that would answer aboard.

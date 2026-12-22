@@ -7,11 +7,11 @@
  *
  *   node trial/run.mjs                       the Signal K server on this machine
  *   node trial/run.mjs --demo                a made-up boat, only a model needed
- *   SIGNALK_TOKEN=… node trial/run.mjs --signalk http://boat.local:3000
+ *   SIGNALK_TOKEN=… node trial/run.mjs --signalk https://boat.local:3443 --ollama http://boat.local:11434
  *
  * See trial/README.md.
  */
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,7 +32,8 @@ const { alarmsOf, appFor, leavesOf } = require('./vessel.cjs');
 
 const HELP = `Usage: node trial/run.mjs [options]
   --signalk <url>     Signal K server (default http://localhost:3000)
-  --ollama <url>      Ollama (default: the plugin's own setting, or http://localhost:11434)
+  --ollama <url>      Ollama (default: the plugin's own setting; needed when that is "localhost"
+                      on another computer)
   --model <name>      Model (default: the plugin's own setting, or gemma4)
   --paths <a,b,…>     Ticked paths for today's method (default: the plugin's saved selection)
   --questions <file>  Your own questions, asked first: [{ "question": "…", "paths": ["…"] }]
@@ -42,11 +43,51 @@ const HELP = `Usage: node trial/run.mjs [options]
   --out <folder>      Where the report goes (default trial-results)
   --demo              A made-up boat instead of a server
   --readings <n>      How many readings the made-up boat has (default 142)
-The login token, if the server needs one, goes in SIGNALK_TOKEN: a read-only login is enough.`;
+  --allow-http        Send the login token to another computer unencrypted
+The login token, if the server needs one, goes in SIGNALK_TOKEN: a read-only login is enough.
+A history server of its own takes its key in SIGNALK_AI_BRIDGE_HISTORY_API_KEY, as in the plugin.`;
 
 const METHODS = ['today', 'everything', 'lookup'];
 
 const isLoopback = (url) => ['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname);
+
+const HISTORY_HOURS_ASKED = 6;
+
+function wholeNumber(text, name, least) {
+  const number = Number(text);
+  if (!/^\d+$/.test(text) || number < least || number > 5000) throw new Error(`${name} is a whole number from ${least} to 5000.`);
+  return number;
+}
+
+/** A login or key crosses the network only encrypted, unless that is asked for. */
+function requireSafe(url, secret, allowed) {
+  if (!secret || allowed || new URL(url).protocol === 'https:' || isLoopback(url)) return;
+  throw new Error(
+    `${new URL(url).origin} is another computer over plain http, where anyone on the network could read the login. ` +
+      'Use its https address, or --allow-http on a network you trust.'
+  );
+}
+
+/** Written beside and moved into place, so stopping halfway leaves the last whole one. */
+async function writeWhole(file, text) {
+  await writeFile(`${file}.new`, text, { mode: 0o600 });
+  await rename(`${file}.new`, file);
+}
+
+/** A folder of its own for this run, readable by nobody else: the report holds the boat's position. */
+async function makeRunFolder(out) {
+  await mkdir(path.resolve(out), { recursive: true, mode: 0o700 });
+  const name = path.resolve(out, new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19));
+  for (let extra = 0; ; extra += 1) {
+    const folder = extra === 0 ? name : `${name}-${extra + 1}`;
+    try {
+      await mkdir(folder, { mode: 0o700 });
+      return folder;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+    }
+  }
+}
 
 async function getJson(url, token) {
   const response = await fetch(url, {
@@ -66,14 +107,19 @@ function everythingIn(tree) {
 }
 
 /** Whether the ticked paths hold what a question needs. */
-function isCovered(question, selection, history) {
+function isCovered(question, selection, history, historyPaths) {
   if (question.paths.length === 0) return true;
   const has = (wanted) =>
     selection.some((ticked) => {
       const base = ticked.replace(/\.\*$/, '');
       return ticked === wanted || base === wanted || wanted.startsWith(`${base}.`);
     });
-  if (question.past && !(history.historyEnabled && (history.historyPaths.length > 0 ? history.historyPaths.includes(question.paths[0]) : selection.includes(question.paths[0])))) return false;
+  // The past comes from the history paths alone ("path:average" is that path),
+  // and from no further back than the plugin reads.
+  if (question.past) {
+    const recorded = historyPaths.map((spec) => spec.split(':')[0]);
+    return history.historyEnabled && history.historyDurationSeconds >= HISTORY_HOURS_ASKED * 3600 && question.paths.every((wanted) => recorded.includes(wanted));
+  }
   return question.paths.every((wanted) => (wanted === '(Watchkeeper)' ? has('notifications.watchkeeper') : has(wanted)));
 }
 
@@ -82,19 +128,20 @@ async function main() {
     options: {
       signalk: { type: 'string' }, ollama: { type: 'string' }, model: { type: 'string' }, paths: { type: 'string' },
       questions: { type: 'string' }, count: { type: 'string', default: '20' }, only: { type: 'string' }, history: { type: 'string' },
-      out: { type: 'string', default: 'trial-results' }, demo: { type: 'boolean' }, readings: { type: 'string' }, help: { type: 'boolean' }
+      out: { type: 'string', default: 'trial-results' }, demo: { type: 'boolean' }, 'allow-http': { type: 'boolean' }, readings: { type: 'string' }, help: { type: 'boolean' }
     }
   });
   if (args.help) return console.log(HELP);
   if (args.only && !METHODS.includes(args.only)) throw new Error(`--only is one of ${METHODS.join(', ')}.`);
   if (args.history && !['on', 'off'].includes(args.history)) throw new Error('--history is on or off.');
-  const count = Number(args.count);
-  if (!Number.isInteger(count) || count < 1) throw new Error('--count is a whole number, 1 or more.');
+  const count = wholeNumber(args.count, '--count', 1);
+  const readings = args.readings === undefined ? 0 : wholeNumber(args.readings, '--readings', 0);
 
-  const demo = args.demo ? await startDemoVessel({ readings: Number(args.readings) || 0 }) : undefined;
+  const demo = args.demo ? await startDemoVessel({ readings }) : undefined;
   try {
     const base = (demo ? demo.url : args.signalk || 'http://localhost:3000').replace(/\/+$/, '');
     const token = demo ? '' : process.env.SIGNALK_TOKEN || '';
+    requireSafe(base, token, args['allow-http']);
     const readTree = () =>
       getJson(`${base}/signalk/v1/api/vessels/self`, token).catch((error) => {
         throw new Error(
@@ -109,11 +156,11 @@ async function main() {
     const status = await quietly(getJson(`${base}/plugins/signalk-ai-bridge/ai/status`, token));
     if (status && status.backend && status.backend !== 'ollama') console.log(`The plugin uses ${status.backend}; the trial asks Ollama.`);
     const fromPlugin = status && status.backend === 'ollama' ? status : {};
-    let ollamaUrl = args.ollama || fromPlugin.baseUrl;
-    if (ollamaUrl && !args.ollama && isLoopback(ollamaUrl) && !isLoopback(base)) {
-      const moved = new URL(ollamaUrl);
-      moved.hostname = new URL(base).hostname;
-      ollamaUrl = moved.href;
+    const ollamaUrl = args.ollama || fromPlugin.baseUrl;
+    // "localhost" there is not localhost here, and what answers at a guessed
+    // address would be sent the boat's data.
+    if (!args.ollama && ollamaUrl && isLoopback(ollamaUrl) && !isLoopback(base)) {
+      throw new Error(`The plugin's model server is ${ollamaUrl} on the Signal K computer. Say where that is from here with --ollama.`);
     }
     const pick = (keys) => Object.fromEntries(keys.filter((key) => fromPlugin[key] !== undefined).map((key) => [key, fromPlugin[key]]));
     const config = {
@@ -125,15 +172,30 @@ async function main() {
     };
     const selection = normalizeAiDataPaths({ aiDataPaths: args.paths ? args.paths.split(',') : status && status.aiDataPaths });
 
-    const probe = await quietly(getJson(`${base}/signalk/v2/api/history/values?paths=navigation.speedOverGround&from=${new Date(Date.now() - 600000).toISOString()}&to=${new Date().toISOString()}&resolution=60`, token));
+    // The history the plugin is set to read. Its status says "localhost" for
+    // its own server, which is `base` from here.
     const saved = (status && status.history) || {};
+    const savedServer = /^https?:/.test(saved.serverUrl || '') ? saved.serverUrl.replace(/\/+$/, '') : base;
+    const ownHistory = isLoopback(savedServer) ? !isLoopback(base) || new URL(savedServer).port === new URL(base).port : new URL(savedServer).origin === new URL(base).origin;
+    const history = {
+      baseUrl: ownHistory ? base : savedServer,
+      token: ownHistory ? token : process.env.SIGNALK_AI_BRIDGE_HISTORY_API_KEY || '',
+      provider: saved.provider || ''
+    };
+    requireSafe(history.baseUrl, history.token, args['allow-http']);
+    const recent = new URLSearchParams({
+      paths: 'navigation.speedOverGround', from: new Date(Date.now() - 600000).toISOString(), to: new Date().toISOString(), resolution: '60',
+      ...(history.provider ? { provider: history.provider } : {})
+    });
+    const recorded = Boolean(await quietly(getJson(`${history.baseUrl}/signalk/v2/api/history/values?${recent}`, history.token)));
     const historyConfig = normalizeHistoryConfig({
-      historyEnabled: args.history ? args.history === 'on' : saved.enabled === true, historyServerUrl: base, historyApiKey: token,
+      historyEnabled: args.history ? args.history === 'on' : saved.enabled === true,
+      historyServerUrl: history.baseUrl, historyApiKey: history.token, historyProvider: history.provider,
       ...(saved.durationSeconds ? { historyDuration: `PT${Math.round(saved.durationSeconds)}S` } : {}),
+      ...(saved.resolutionSeconds ? { historyResolution: `PT${Math.round(saved.resolutionSeconds)}S` } : {}),
       ...(saved.samples ? { historySamples: saved.samples } : {}),
       ...(saved.derived === false && Array.isArray(saved.paths) ? { historyPaths: saved.paths } : {})
     }, {});
-
     // The same history whatever is ticked, so only the live data differs.
     const historyPaths = resolveHistoryPaths({ ...historyConfig, aiDataPaths: selection });
 
@@ -143,7 +205,7 @@ async function main() {
         leaves: leavesOf(tree),
         alarms: alarmsOf(tree),
         findings: watch && Array.isArray(watch.activeFindings) ? watch.activeFindings.filter((finding) => finding.clearedAt === undefined) : undefined,
-        history: probe ? { baseUrl: base, token } : undefined
+        history: recorded ? history : undefined
       };
     };
 
@@ -171,21 +233,22 @@ async function main() {
     await client.chat({ model, messages: [{ role: 'user', content: 'Hello' }], keep_alive: config.keepAlive, ...(disableThinking ? { think: false } : {}), options: { num_ctx: config.numCtx, num_batch: config.numBatch, num_predict: 1, ...(config.numGpu >= 0 ? { num_gpu: config.numGpu } : {}), ...(config.numThread > 0 ? { num_thread: config.numThread } : {}) } });
 
     const rows = [];
-    const folder = path.resolve(args.out, new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19));
-    await mkdir(folder, { recursive: true });
-    const save = async () => {
-      await writeFile(path.join(folder, 'results.json'), JSON.stringify({ facts, rows }, null, 2));
-      await writeFile(path.join(folder, 'report.md'), reportText({ rows, facts }));
+    const folder = await makeRunFolder(args.out);
+    const methods = METHODS.filter((name) => !args.only || name === args.only);
+    // Both files are made from the same answers, and say how many those are.
+    const save = async (finished) => {
+      await writeWhole(path.join(folder, 'results.json'), JSON.stringify({ finished, answers: rows.length, facts, rows }, null, 2));
+      await writeWhole(path.join(folder, 'report.md'), reportText({ rows, facts, methods, finished }));
     };
 
     for (const [index, question] of questions.entries()) {
       // Turn about, so none always finds another's work still in cache.
       const order = METHODS.map((_, place) => METHODS[(place + index) % METHODS.length]);
-      for (const method of order.filter((name) => !args.only || name === args.only)) {
+      for (const method of order.filter((name) => methods.includes(name))) {
         // Read afresh, so the values are live and what is right matches them.
         const tree = await readTree();
         const source = await readSource(tree);
-        const row = { key: question.id, method, question: question.question, kind: question.kind, covered: isCovered(question, selection, historyConfig) };
+        const row = { key: question.id, method, question: question.question, kind: question.kind, covered: isCovered(question, selection, historyConfig, historyPaths) };
         const expected = await question.expect(source);
         if (!expected) continue;
         const started = Date.now();
@@ -194,15 +257,16 @@ async function main() {
           const result = method !== 'lookup'
             ? await askToday({ app: appFor(tree), config: { ...config, ...historyConfig, historyPaths, aiDataPaths: ticked }, client, question: question.question })
             : await askWithLookups({ source, lookups: createLookups(source), config, client, model, disableThinking, question: question.question });
-          Object.assign(row, result, grade(expected, result.answer));
+          Object.assign(row, result, grade(expected, result.answer, { question: question.question, readings: source.leaves.filter((leaf) => typeof leaf.raw === 'number') }));
         } catch (error) {
           Object.assign(row, { verdict: 'failed', why: error.message, seconds: Number(((Date.now() - started) / 1000).toFixed(1)), answer: '' });
         }
         rows.push({ ...row, expected });
         console.log(`${String(index + 1).padStart(2)}/${questions.length} ${method.padEnd(10)} ${row.verdict.padEnd(6)} ${String(row.seconds).padStart(5)} s  ${question.question}`);
-        await save();
+        await save(false);
       }
     }
+    await save(true);
 
     console.log(`\n${(await readFile(path.join(folder, 'report.md'), 'utf8')).split('## Every question')[0]}`);
     console.log(`Report: ${path.join(folder, 'report.md')}`);

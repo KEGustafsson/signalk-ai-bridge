@@ -1,7 +1,7 @@
 'use strict';
 
 const { collectHistoryContext, normalizeHistoryConfig } = require('../lib/history-service.cjs');
-const { convertAiValueForPath } = require('../lib/signalk-units.cjs');
+const { convertAiValueForPath, isAnglePath } = require('../lib/signalk-units.cjs');
 const { readingUnit, round, say, wordsOf } = require('./vessel.cjs');
 
 /**
@@ -89,7 +89,8 @@ function linesOf(leaves) {
     const values = row.map((leaf) => leaf.value);
     if (row.length < 4 || !values.every((value) => typeof value === 'number')) return row.map(line).join('\n');
     const [low, high] = [Math.min(...values), Math.max(...values)].map((value) => say({ value, unit: row[0].unit }));
-    return `${shape}: ${row.length} readings, ${low === high ? low : `${low} to ${high}`}`;
+    const stale = row.filter((leaf) => leaf.stale).length;
+    return `${shape}: ${row.length} readings, ${low === high ? low : `${low} to ${high}`}${stale > 0 ? ` (${stale === row.length ? 'all' : stale} of them stale)` : ''}`;
   });
 }
 
@@ -155,7 +156,7 @@ const TOOLS = [
 /**
  * `source` is `{ leaves, alarms, findings, history }`, where `findings` is a
  * list, or undefined when Watchkeeper is not there, and `history` is
- * `{ baseUrl, token }`.
+ * `{ baseUrl, token, provider }`.
  */
 function createLookups(source, dependencies = {}) {
   const byPath = new Map(source.leaves.map((leaf) => [leaf.path, leaf]));
@@ -210,7 +211,7 @@ function createLookups(source, dependencies = {}) {
       const out = [];
       for (const leaf of chosen) {
         const summary = await historyOf(source.history, leaf, Number(hours) > 0 ? Number(hours) : 6, dependencies);
-        const value = (number) => say({ value: number, unit: summary.unit });
+        const value = (number) => (number === undefined ? 'not available' : say({ value: number, unit: summary.unit }));
         out.push(
           summary.message
             ? `${leaf.path}: ${summary.message}`
@@ -265,6 +266,7 @@ async function historyOf(history, leaf, hours, dependencies = {}) {
       historyEnabled: true,
       historyServerUrl: history.baseUrl,
       historyApiKey: history.token || '',
+      historyProvider: history.provider || '',
       historyDuration: `PT${Math.round(span * 60)}M`,
       historyPaths: [leaf.path],
       historySamples: 24,
@@ -279,13 +281,18 @@ async function historyOf(history, leaf, hours, dependencies = {}) {
 
   // The reader has already turned angles, temperatures and speeds into
   // operator units, by name; everything else is still SI.
-  const { unit, from, digits } = readingUnit(leaf.path, leaf.units);
+  const { unit: declared, from, digits } = readingUnit(leaf.path, leaf.units);
   const done = convertAiValueForPath(leaf.path, 300) !== 300;
-  const show = (value) => round(done ? value : from(value), digits);
+  // A rate of turn is an angle by name, so it comes in degrees a second.
+  const unit = done && declared === 'rad/s' ? '°/s' : declared;
+  // The reader leaves the bounds out for a direction that crosses north.
+  const show = (value) => (typeof value === 'number' ? round(done ? value : from(value), digits) : undefined);
   const [first, last, min, max, average] = ['first', 'last', 'min', 'max', 'average'].map((key) => show(series[key]));
-  const change = round(last - first, digits);
-  const scale = Math.max(Math.abs(first), Math.abs(max - min), 1e-9);
-  const trend = Math.abs(change) < 0.02 * scale ? 'about the same' : `${change > 0 ? 'up' : 'down'} by ${say({ value: Math.abs(change), unit })}`;
+  // From 350° to 10° is 20° up, not 340° down.
+  const direction = unit === '°' && isAnglePath(leaf.path);
+  const change = round(direction ? ((last - first + 540) % 360) - 180 : last - first, digits);
+  const least = direction ? 2 : 0.02 * Math.max(Math.abs(first), min === undefined ? 0 : max - min, 1e-9);
+  const trend = Math.abs(change) < least ? 'about the same' : `${change > 0 ? 'up' : 'down'} by ${say({ value: Math.abs(change), unit })}`;
   return { first, last, min, max, average, unit, hours: span, trend };
 }
 

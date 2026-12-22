@@ -12,7 +12,9 @@ const { wordsOf } = require('./vessel.cjs');
  * `expect(source)` returns one of
  *   { numbers: [{ label, path, raw, value, units }], words?: [[…alternatives], …] }
  *   { words: [[…alternatives], …] }
+ *   { trend: { says: […], denies: […] } }
  *   { absent: true }
+ * or nothing when it cannot be told just now, and then it is not asked.
  */
 
 const SWAP = { batteries: 'battery', propulsion: 'engine', tanks: 'tank' };
@@ -58,7 +60,7 @@ const TEMPLATES = [
         const now = source.leaves.find((item) => item.path === leaf.path);
         if (!now) return undefined;
         const [latitude, longitude] = String(now.raw).split(', ').map(Number);
-        return { numbers: [{ label: 'latitude', path: leaf.path, raw: latitude, value: latitude, decimals: 2 }, { label: 'longitude', path: leaf.path, raw: longitude, value: longitude, decimals: 2 }] };
+        return { numbers: [{ label: 'latitude', coordinate: 'latitude', path: leaf.path, value: latitude }, { label: 'longitude', coordinate: 'longitude', path: leaf.path, value: longitude }] };
       }
     };
   },
@@ -103,8 +105,8 @@ const TEMPLATES = [
     expect: (source) => {
       const { active } = source.alarms;
       if (active.length === 0) return { words: [['no active', 'no alarms', 'all alarms are normal', 'all normal', 'none', 'are normal']] };
-      // Each alarm by a word of its own: the last part of its path or a longer word of its message.
-      return { words: active.slice(0, 4).map((alarm) => [...new Set([...wordsOf(alarm.about.split('.').slice(-2).join(' ')), ...wordsOf(alarm.message)])].filter((word) => word.length > 3 && !COMMON.has(word))).filter((words) => words.length > 0) };
+      // Each alarm by a word of its own, from the end of its path or its message.
+      return { words: active.slice(0, 4).map((alarm) => tellingWords(`${alarm.about.split('.').slice(-2).join(' ')} ${alarm.message}`)) };
     }
   },
 
@@ -116,8 +118,8 @@ const TEMPLATES = [
       expect: async (source) => {
         const past = await historyOf(source.history, leaf, 6);
         if (past.message) return undefined;
-        if (past.trend.startsWith('up')) return { words: [['up', 'risen', 'rose', 'increase', 'higher', 'rising', 'climbed']] };
-        if (past.trend.startsWith('down')) return { words: [['down', 'fallen', 'fell', 'decrease', 'lower', 'falling', 'dropped']] };
+        if (past.trend.startsWith('up')) return { trend: { says: [...ROSE, 'higher'], denies: FELL } };
+        if (past.trend.startsWith('down')) return { trend: { says: [...FELL, 'lower'], denies: ROSE } };
         return { words: [['same', 'steady', 'stable', 'constant', 'not changed', 'unchanged', 'neither']] };
       }
     };
@@ -136,12 +138,23 @@ const TEMPLATES = [
   ({ findings }) => Array.isArray(findings) && {
     id: 'watchkeeper', kind: 'Watchkeeper', question: 'Has Watchkeeper noticed anything unusual?', paths: ['(Watchkeeper)'],
     expect: (source) => {
-      const list = source.findings || [];
-      if (list.length === 0) return { words: [['nothing unusual', 'no ', 'nothing']] };
-      return { words: list.slice(0, 3).map((finding) => wordsOf(finding.title).filter((word) => word.length > 3 && !COMMON.has(word))) };
+      // Watchkeeper not answering is not Watchkeeper finding nothing.
+      if (!Array.isArray(source.findings)) return undefined;
+      if (source.findings.length === 0) return { words: [['nothing', 'no unusual', 'no findings', 'not noticed', "hasn't noticed", 'has not']] };
+      return { words: source.findings.slice(0, 3).map((finding) => tellingWords(finding.title)) };
     }
   }
 ];
+
+const ROSE = ['up', 'risen', 'rose', 'increased', 'rising', 'climbed', 'increase'];
+const FELL = ['down', 'fallen', 'fell', 'decreased', 'falling', 'dropped', 'decrease'];
+
+/** The words that tell one alarm or finding from another; all of them when none stands out ("MOB", "Fan low"). */
+function tellingWords(text) {
+  const words = [...new Set(wordsOf(text))];
+  const telling = words.filter((word) => word.length > 3 && !COMMON.has(word));
+  return telling.length > 0 ? telling : words;
+}
 
 const COMMON = new Set(['higher', 'lower', 'than', 'usual', 'sending', 'data', 'value', 'state', 'alarm', 'alert', 'warn', 'warning', 'normal', 'level', 'with', 'from', 'current', 'have', 'this', 'that', 'notifications', 'active', 'sensor', 'reads']);
 

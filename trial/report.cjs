@@ -64,17 +64,28 @@ function judge(today, lookup, everything) {
 
 const cell = (text) => String(text ?? '').replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ');
 
-function reportText({ rows, facts }) {
-  const methods = Object.keys(METHODS).filter((method) => rows.some((row) => row.method === method));
+/** The rows of questions every method answered: only those can be set side by side. */
+function matchedRows(rows, methods) {
+  const answered = new Map();
+  for (const row of rows) answered.set(row.key, new Set([...(answered.get(row.key) || []), row.method]));
+  return rows.filter((row) => methods.every((method) => answered.get(row.key).has(method)));
+}
+
+function reportText({ rows: all, facts, methods = Object.keys(METHODS), finished = true }) {
+  const rows = matchedRows(all, methods);
+  const dropped = new Set(all.map((row) => row.key)).size - new Set(rows.map((row) => row.key)).size;
   const sums = Object.fromEntries(methods.map((method) => [method, summarize(rows, method)]));
   const out = ['# Lookup trial', '', ...facts.map((fact) => `- ${fact}`), ''];
 
-  if (sums.today && sums.lookup) {
+  if (!finished) {
+    out.push(`**No verdict: still running, or stopped after ${all.length} answers.**`, '');
+  } else if (methods.length === Object.keys(METHODS).length && rows.length > 0) {
     const { checks, advice } = judge(sums.today, sums.lookup, sums.everything);
     out.push(`**${advice}**`, '');
     out.push(...checks.map((check) => `- ${check.ok ? '✅' : '❌'} ${check.text}`), '');
   }
 
+  if (dropped > 0) out.push(`${dropped} question${dropped === 1 ? '' : 's'} not every way has answered ${dropped === 1 ? 'is' : 'are'} left out below.`, '');
   out.push(`| | ${methods.map((method) => METHODS[method]).join(' | ')} |`, `|---|${methods.map(() => '---:|').join('')}`);
   const row = (label, pick) => out.push(`| ${label} | ${methods.map((method) => pick(sums[method]) ?? '–').join(' | ')} |`);
   row('Questions', (sum) => sum.asked);
@@ -120,4 +131,4 @@ function reportText({ rows, facts }) {
   return `${out.join('\n')}\n`;
 }
 
-module.exports = { BAR, judge, reportText, summarize };
+module.exports = { judge, reportText, summarize };

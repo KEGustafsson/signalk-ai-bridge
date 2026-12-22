@@ -51,7 +51,7 @@ function newTally() {
 }
 
 /** Today's method: the plugin's own code, given the vessel as its host. */
-async function askToday({ app, config, client, question, fetch }) {
+async function askToday({ app, config, client, question }) {
   const { tally, add } = newTally();
   const counted = {
     chat: async (request) => {
@@ -60,7 +60,7 @@ async function askToday({ app, config, client, question, fetch }) {
       return response;
     }
   };
-  const service = createBridgeService(app, { ollamaClient: counted, fetch });
+  const service = createBridgeService(app, { ollamaClient: counted });
   const started = Date.now();
   const result = await service.executeTool({ toolId: 'ask-vessel-ai', prompt: question }, config);
   if (result.type === 'error') throw new Error(result.error.message);
@@ -96,7 +96,7 @@ async function askWithLookups({ source, lookups, config, client, model, disableT
   // model asked to search sometimes says it has no way to, and stops there.
   // It finds nothing for a question in another language; the model, which can
   // translate, then has to ask in English.
-  const begun = await lookups.call('search_paths', { words: question });
+  const begun = (await lookups.call('search_paths', { words: question })).slice(0, room);
   room -= begun.length;
   const messages = [
     { role: 'system', content: LOOKUP_PROMPT },
@@ -144,6 +144,8 @@ async function askWithLookups({ source, lookups, config, client, model, disableT
     }
 
     messages.push({ role: 'assistant', content: message.content || '', tool_calls: calls });
+    // What it said stays in the prompt as much as what it found.
+    room -= (message.content || '').length + JSON.stringify(calls).length;
     for (const call of calls) {
       const { name, arguments: args } = call.function;
       const key = `${name} ${JSON.stringify(args)}`;
