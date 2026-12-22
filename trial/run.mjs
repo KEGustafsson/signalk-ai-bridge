@@ -11,7 +11,8 @@
  *
  * See trial/README.md.
  */
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -134,8 +135,15 @@ export function modelServer({ given, saved, base, allowed = false }) {
 
 /** Written beside and moved into place, so stopping halfway leaves the last whole one. */
 async function writeWhole(file, text) {
-  await writeFile(`${file}.new`, text, { mode: 0o600 });
-  await rename(`${file}.new`, file);
+  // A name of its own, so that two at once do not write into each other's.
+  const fresh = `${file}.${randomUUID()}.new`;
+  try {
+    await writeFile(fresh, text, { mode: 0o600, flag: 'wx' });
+    await rename(fresh, file);
+  } catch (error) {
+    await rm(fresh, { force: true });
+    throw error;
+  }
 }
 
 /** A folder of its own for this run, readable by nobody else: the report holds the boat's position. */

@@ -229,6 +229,34 @@ describe('trial: marking', () => {
       assert.equal(verdict(calm, `There is no ${quoted} finding.`), 'wrong', quoted);
     }
     assert.notEqual(verdict(calm, 'There is no finding about wind.'), 'right');
+    // A "no" goes for all of its own statement, and for no other.
+    const pump = { reported: [{ words: ['forward', 'bilge', 'pump', 'running', 'repeatedly'], message: 'Forward bilge pump running repeatedly' }] };
+    for (const right of [
+      'The forward bilge pump is running repeatedly.',
+      'No engine alarm and the forward bilge pump is running repeatedly.',
+      'There is no engine alarm, the bilge pump is running repeatedly.',
+      'No engine alarm, bilge pump running repeatedly.',
+      'No engine alarms, only the bilge pump.',
+      'There are no alarms except the bilge pump.',
+      'I do not have full data and the bilge pump is running repeatedly.',
+      'The bilge pump is running, and there is no engine alarm.',
+      'Not only the bilge pump is running repeatedly.',
+      'There are no active alarms, but Watchkeeper finds the bilge pump running repeatedly.'
+    ]) assert.equal(verdict(pump, right), 'right', right);
+    for (const wrong of [
+      'No — there is no current Watchkeeper finding about the forward bilge pump running repeatedly over the last hour.',
+      'There is no current recent documented verified Watchkeeper finding about the forward bilge pump running repeatedly over the last hour.',
+      'There is no finding about the forward bilge pump running.',
+      'There are no engine, thruster or bilge alarms.',
+      'No engine, thruster or bilge alarms are active.',
+      'There is no alarm, warning or finding about the bilge pump.',
+      'There is no alarm about the engine, the thruster and the bilge pump.',
+      'There is no propulsion.main.oil.pressure or sensors.bilge.level alarm.',
+      'The bilge pump alarm is no longer active.',
+      'I cannot see any bilge pump finding.',
+      'There are no active alarms. The bilge pump is running at 12 V.',
+      'Watchkeeper finds nothing unusual. The bilge pump is running.'
+    ]) assert.notEqual(verdict(pump, wrong), 'right', wrong);
     // A denial goes for the whole of it, however long it is.
     for (const message of ['Wind sensor at masthead is not reporting data', 'Wind sensor at the masthead reads far higher than the anemometer']) {
       const long = { reported: [{ words: ['wind', 'masthead', 'reporting', 'anemometer'], message }] };
@@ -562,6 +590,7 @@ describe('trial: the whole run', () => {
     fs.rmSync(path.join(folder, run, 'report.md'));
     await promisify(execFile)(process.execPath, [path.join(__dirname, 'run.mjs'), '--report', path.join(folder, run)]);
     assert.equal(fs.readFileSync(path.join(folder, run, 'report.md'), 'utf8'), report);
+    assert.deepEqual(fs.readdirSync(path.join(folder, run)).sort(), ['report.md', 'results.json']);
   });
 
   it('reads the history the plugin reads, and gives each server only its own key', async () => {

@@ -148,6 +148,37 @@ function affirms(text, words) {
   );
 }
 
+const VERB = /\b(?:is|are|was|were|has|have|had|reads?|shows?|reports?|remains?|needs?|keeps?|runs?|says?)\b|'s\b|n't\b/;
+const NOUN = /\b(?:alarm|alert|warning|finding|problem|issue|fault)s?\b/;
+const ALL_CLEAR = /(?:\bno|\bnot any|n't any)\s+(?:(?:active|current|currently|open|new|unusual)\s+)*(?:alarm|alert|warning|finding)s?(?=\s*(?:$|[.,;:!?\n]|(?:are|is|right now|at|currently|active|and)\b))|\bnothing (?:unusual|abnormal)\b/;
+const NEGATION = /\b(?:not|no|never|neither|nor|without|cannot|whether|if)\b|n't\b/;
+
+/**
+ * An answer in statements, so that a "no" goes for all of its own and for no
+ * other: "no engine alarm | and the bilge level is high", but "no alarm about
+ * the bilge, engine or thruster" in one.
+ */
+function statementsOf(text) {
+  // Always a new one after these; a full stop inside a number or a path is none.
+  const parts = text.split(/\.(?=\s|$)|[;:!?\n—]|\s[–-]\s|\b(?:but|however|although|though|except|besides|only|other than|apart from)\b/);
+  const isNew = (left, right) => {
+    if (/^\s*(?:or|nor|that|which|about|for|regarding|concerning)\b/.test(right)) return false;
+    // "No bilge, engine or thruster alarms are active": the "no" is still open.
+    if (VERB.test(right)) return VERB.test(left) || NOUN.test(left) || !NEGATION.test(left) || /^\s*(?:the|an?|its?|our|your|this|there)\b/.test(right);
+    return /(?:alarm|alert|warning|finding|problem|issue|fault)s?\s*$/.test(left) && !NOUN.test(right);
+  };
+  return parts.flatMap((part) => {
+    const [head, ...rest] = part.split(/(,|\band\b|\bwhile\b|\bwhereas\b)/);
+    const out = [head];
+    // Separators and what follows them take turns; "a, and b" has an empty one between.
+    for (let at = 0; at < rest.length; at += 2) {
+      if (isNew(out.at(-1), rest[at + 1])) out.push(rest[at + 1]);
+      else out[out.length - 1] += rest[at] + rest[at + 1];
+    }
+    return out;
+  });
+}
+
 /**
  * Whether an alarm or a finding is reported by one of its words, not denied:
  * "there is no bilge alarm" and "the bilge alarm is not active" hold them too.
@@ -167,14 +198,16 @@ function reports(text, { words, message = '' }) {
   if (lacking.length > 0) {
     text = text.replace(new RegExp(`(?:\\b(?:no|not|never|without)|n't)(?=\\s+(?:(?:currently|presently|now|still|actually|really|yet|at all)\\s+)?(?:${lacking.join('|')})\\b(?!(?:\\s+[^\\s.,;:]+){0,3}\\s+(?:alarm|alert|warning|finding)))`, 'gu'), ' ');
   }
-  // The first of its words in a clause tells for all of them: a denial before
-  // it goes for the ones further on too, however far those are.
-  return text.split(/[.;:,!?\n]|\bbut\b/).some((clause) => {
-    const first = clause.search(new RegExp(`(?<![\\p{L}\\p{N}])(?:${words.join('|')})`, 'u'));
+  // "No other alarms" and "not only" deny nothing that is named.
+  text = text.replace(/\bno (?:other|more|further)\b|\bnot (?:only|just)\b/g, ' ');
+  // An all-clear is one, whatever readings are told after it.
+  if (ALL_CLEAR.test(text) && !/\b(?:but|however|although|except|besides|only|other than|apart from)\b/.test(text)) return false;
+  return statementsOf(text).some((statement) => {
+    // The first of its words tells for all of them.
+    const first = statement.search(new RegExp(`(?<![\\p{L}\\p{N}])(?:${words.join('|')})`, 'u'));
     if (first < 0) return false;
-    const before = clause.slice(0, first).split(/\s+/).slice(-6).join(' ').replace(/\bno (?:other|more|further)\b/g, '');
-    const after = clause.slice(first).split(/\band\b/)[0];
-    return !/\b(?:not|no|never|neither|nor|without|whether|if)\b|n't\b/.test(before) && !/(?:\bnot|n't) (?:currently )?(?:active|present|raised|triggered|in alarm|an? alarm)\b/.test(after);
+    const after = statement.slice(first).split(/,|\band\b/)[0];
+    return !NEGATION.test(statement.slice(0, first)) && !/(?:\bnot|n't|\bno longer) (?:currently )?(?:active|present|raised|triggered|in alarm|an? alarm)\b/.test(after);
   });
 }
 
