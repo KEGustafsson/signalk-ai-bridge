@@ -6,7 +6,7 @@ const createPlugin = require('../index.cjs');
 const { DEFAULT_SYSTEM_PROMPT, whileModelIsStable } = require('../lib/ai-service.cjs');
 const { startingPoint } = require('../lib/lookup-chat.cjs');
 const { createLookups } = require('../lib/lookups.cjs');
-const { alarmsOf, leavesOf, selfTree } = require('../lib/vessel-readings.cjs');
+const { alarmsOf, findingsOf, leavesOf, selfTree } = require('../lib/vessel-readings.cjs');
 
 const at = () => new Date().toISOString();
 const leaf = (value, units, more = {}) => ({ value, timestamp: at(), $source: 'n2k.1', ...(units ? { meta: { units } } : {}), ...more });
@@ -227,7 +227,7 @@ describe('lookups in the plugin', () => {
       };
       const client = model([call('get_history', { path: 'electrical.batteries.house' }), { content: 'Down.' }]);
       // No limit of its own on history, and a caller that cannot hang up.
-      const request = plugin(client, { fetchImpl, answers: { requestTimeoutMs: 80 }, options: { history: { historyTimeoutMs: 0 } } });
+      const request = plugin(client, { fetchImpl, answers: { requestTimeoutMs: 80 }, options: { history: { historyEnabled: true, historyTimeoutMs: 0 } } });
       // Stands in for the open connection: the limit alone does not keep the process going.
       const asking = ask(request, 'Battery trend?');
       let open;
@@ -244,7 +244,7 @@ describe('lookups in the plugin', () => {
   it('has one clock, which starts once the model is settled on the GPU', async () => {
     const fetchImpl = (url, { signal }) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
     const client = model([call('get_history', { path: 'electrical.batteries.house.voltage' }), { content: 'Down.' }]);
-    const request = plugin(client, { fetchImpl, answers: { requestTimeoutMs: 100 }, options: { history: { historyTimeoutMs: 0 } } });
+    const request = plugin(client, { fetchImpl, answers: { requestTimeoutMs: 100 }, options: { history: { historyEnabled: true, historyTimeoutMs: 0 } } });
     let settled;
     const settling = whileModelIsStable(() => new Promise((resolve) => (settled = resolve)));
     const open = setTimeout(() => {}, 5000);
@@ -282,7 +282,7 @@ describe('lookups in the plugin', () => {
     let reply = () => new Response(JSON.stringify({ values: [{ path, method: 'average' }], data: [[at(), 13.4], [at(), 12.9]] }));
     const request = plugin(
       model([call('get_history', { path }), { content: 'Down 0.5 V.' }, call('get_history', { path }), { content: 'Not available.' }, { content: '12.94 V' }]),
-      { fetchImpl: async () => reply() }
+      { fetchImpl: async () => reply(), options: { history: { historyEnabled: true } } }
     );
     const { historyFetch: read } = await ask(request, 'Battery trend?');
     assert.deepEqual([read.ok, read.seriesCount, read.requestedPaths], [true, 1, [path]]);
@@ -299,7 +299,7 @@ describe('lookups in the plugin', () => {
     const tree = boat();
     tree.navigation.state = leaf('motoring');
     const fetchImpl = async () => new Response(JSON.stringify({ values: [{ path: 'navigation.state', method: 'last' }], data: [[at(), 'anchored'], [at(), 'motoring']] }));
-    const { lookups } = await ask(plugin(model([call('get_history', { path: 'navigation.state' }), { content: 'Not available.' }]), { tree, fetchImpl }), 'When did we leave?');
+    const { lookups } = await ask(plugin(model([call('get_history', { path: 'navigation.state' }), { content: 'Not available.' }]), { tree, fetchImpl, options: { history: { historyEnabled: true } } }), 'When did we leave?');
     assert.match(lookups[1].result, /^navigation\.state: There is history, but not in numbers/);
   });
 
@@ -326,7 +326,7 @@ describe('lookups in the plugin', () => {
       begun();
       return waiting;
     };
-    const request = plugin(client, { fetchImpl: async (url) => asked.push(url) });
+    const request = plugin(client, { fetchImpl: async (url) => asked.push(url), options: { history: { historyEnabled: true } } });
     const asking = ask(request, 'Battery trend?');
     await under;
     started.at(-1).stop();
@@ -527,45 +527,32 @@ describe('lookups in the plugin', () => {
     assert.ok(Date.now() - from < 1500, `${Date.now() - from} ms`);
   });
 
-  it("reads another server's history only once the operator has let it into answers", async () => {
-    const elsewhere = { historyServerUrl: 'https://nas.local:3443', historyApiKey: 'key' };
-    const urls = [];
+  it('reads history only while the operator has switched it on, here or on another server', async () => {
     const asked = [];
     const fetchImpl = async (url, init) => {
-      if (String(url).includes('/history/')) {
-        asked.push(new Headers(init.headers).get('authorization'));
-        urls.push(String(url));
-      }
+      const { origin, searchParams } = new URL(url);
+      const headers = new Headers(init.headers);
+      asked.push({ origin, login: headers.get('cookie') || headers.get('authorization'), seconds: (Date.parse(searchParams.get('to')) - Date.parse(searchParams.get('from'))) / 1000 });
       return new Response(JSON.stringify({ values: [{ path: 'electrical.batteries.house.voltage', method: 'average' }], data: [[at(), 13.4], [at(), 12.9]] }));
     };
     const look = async (history) => {
       const request = plugin(model([call('get_history', { path: 'electrical.batteries.house.voltage' }), { content: 'Down 0.5 V.' }]), { fetchImpl, options: { history } });
-      const { lookups } = await ask(request, 'Battery trend?');
-      return [lookups[1].result, (await request('/ai/status')).body.lookups.readsHistory];
+      const { body } = await request('/bridge/execute', { toolId: 'ask-vessel-ai', prompt: 'Battery trend?' }, { cookie: 'JAUTHENTICATION=me' });
+      return body.lookups[1].result;
     };
-    const [refused, reads] = await look(elsewhere);
-    assert.match(refused, /on another server, which lookups read only while "Include recent history" is on/);
-    assert.equal(reads, false);
-    assert.deepEqual(asked, []);
-    const [told, readsNow] = await look({ ...elsewhere, historyEnabled: true });
-    assert.match(told, /last 12\.9 V/);
-    // And no further back than the settings say: an hour, where the model gets six by default.
-    assert.match(told, /over the last 1 h: .* The settings let lookups read this history no further back\.$/);
-    const windowAsked = () => {
-      const { searchParams } = new URL(urls.at(-1));
-      return (Date.parse(searchParams.get('to')) - Date.parse(searchParams.get('from'))) / 1000;
-    };
-    assert.equal(windowAsked(), 3600);
-    // To the second, also when that is no whole minute.
-    for (const seconds of [29, 90]) {
-      await look({ ...elsewhere, historyEnabled: true, historyDuration: `PT${seconds}S` });
-      assert.equal(windowAsked(), seconds);
+    const elsewhere = { historyServerUrl: 'https://nas.local:3443', historyApiKey: 'key' };
+    for (const history of [{}, elsewhere]) {
+      assert.match(await look(history), /History is switched off: turn on "Include recent history"/);
     }
-    asked.length = 1;
-    assert.equal(readsNow, true);
-    assert.deepEqual(asked, ['Bearer key']);
-    // This server is asked as whoever asks, so it needs no such word.
-    assert.equal((await look({}))[1], true);
+    assert.deepEqual(asked, []);
+
+    // This server as the one who asks, and as far back as the model wants: six hours by default.
+    assert.match(await look({ historyEnabled: true }), /over the last 6 h: .*last 12\.9 V/);
+    assert.deepEqual(asked.splice(0), [{ origin: 'http://localhost:3999', login: 'JAUTHENTICATION=me', seconds: 6 * 3600 }]);
+    // Another with its key, and no further back than the settings say: to the second.
+    assert.match(await look({ ...elsewhere, historyEnabled: true }), /over the last 1 h: .* The settings let lookups read this history no further back\.$/);
+    for (const seconds of [29, 90]) await look({ ...elsewhere, historyEnabled: true, historyDuration: `PT${seconds}S` });
+    assert.deepEqual(asked, [3600, 29, 90].map((seconds) => ({ origin: 'https://nas.local:3443', login: 'Bearer key', seconds })));
   });
 
   it('refuses an empty question, and one asked while the plugin is off', async () => {
@@ -590,7 +577,7 @@ describe('lookups in the plugin', () => {
       { tool_calls: [...call('watchkeeper_findings').tool_calls, ...call('get_history', { path: 'electrical.batteries.house.voltage', hours: 3 }).tool_calls] },
       { content: 'Down 0.5 V.' }
     ]);
-    const { body } = await plugin(client, { fetchImpl, tree })('/bridge/execute', { toolId: 'ask-vessel-ai', prompt: 'Battery trend?' }, { cookie: 'JAUTHENTICATION=me' });
+    const { body } = await plugin(client, { fetchImpl, tree, options: { history: { historyEnabled: true } } })('/bridge/execute', { toolId: 'ask-vessel-ai', prompt: 'Battery trend?' }, { cookie: 'JAUTHENTICATION=me' });
     assert.deepEqual(body.lookups.slice(1).map(({ result }) => result), [
       'warn: Fan low for 3 h: 200 rpm, usually 900 rpm',
       'electrical.batteries.house.voltage over the last 3 h: first 13.4 V, last 12.9 V (down by 0.5 V), lowest 12.9 V, highest 13.4 V, average 13.15 V.'
@@ -608,7 +595,7 @@ describe('lookups in the plugin', () => {
         hangUp();
         return chat(request);
       };
-      const request = plugin(client, { fetchImpl: async (url) => asked.push(url) });
+      const request = plugin(client, { fetchImpl: async (url) => asked.push(url), options: { history: { historyEnabled: true } } });
       const listeners = new Set();
       hangUp = () => listeners.forEach((onClose) => onClose());
       await request(route, body, {}, undefined, { on: (event, listener) => event === 'close' && listeners.add(listener), off: (_event, listener) => listeners.delete(listener) });
@@ -633,6 +620,14 @@ describe('what the model is told first', () => {
 });
 
 describe("the boat's readings", () => {
+  it('tell a Watchkeeper that finds nothing from one that has said nothing', () => {
+    const findings = (watchkeeper) => findingsOf({ notifications: { watchkeeper } });
+    assert.equal(findingsOf({}), undefined);
+    assert.equal(findings({}), undefined);
+    assert.deepEqual(findings({ fan: leaf({ state: 'normal', message: 'Back to normal: Fan low' }) }), []);
+    assert.deepEqual(findings({ fan: leaf({ state: 'warn', message: 'Fan low' }) }).map(({ state, message }) => [state, message]), [['warn', 'Fan low']]);
+  });
+
   it('include branches the plugin does not know, and survive data that points at itself', async () => {
     const tree = boat();
     tree.galley.loop = tree.galley;

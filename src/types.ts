@@ -43,8 +43,6 @@ export interface AiLookupStatus {
   readonly enabled: boolean;
   /** Why they cannot be used although they are on. */
   readonly problem?: string;
-  /** Whether they may read history: another server's only with history switched on. */
-  readonly readsHistory?: boolean;
 }
 
 export interface AiBridgeResponse {

@@ -129,7 +129,8 @@ What the model answers from, and how it writes. Safe to leave as they are.
 
 - **Let the model look up readings** (`lookups`, off by default)
   The model finds what each question needs among all of the boat's readings,
-  alarms and recorded history, instead of being sent the ticked paths. Worth
+  alarms and, with **Include recent history** on, recorded history, instead of
+  being sent the ticked paths. Worth
   switching on when a boat has more readings than fit in one question (several
   hundred), or to ask about anything without ticking it first. Any reading, the
   position included, can then go to the model server, and an answer takes longer.
@@ -184,7 +185,8 @@ answer says history was unavailable and uses live data alone. How it works:
 [Vessel history](history.md).
 
 - **Include recent history** (`historyEnabled`, default off)
-  Turn it on once a history provider is recording. The settings below are
+  Turn it on once a history provider is recording. Lookups read history only
+  while it is on, too. The settings below are
   shown only while it is on; values already stored are kept while it is off.
   The history paths are chosen in the panel, see
   [Path selections](#path-selections-chosen-in-the-panel)

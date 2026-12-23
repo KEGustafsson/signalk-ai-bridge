@@ -12,16 +12,14 @@ read the server's
 (`GET /signalk/v2/api/history/values`) before each question, and put the result
 in the same prompt as the live snapshot, under a `history` key.
 
-With **Answers → Let the model look up readings** on, it works differently.
-History is not read before each question, and the paths chosen for it are not
-sent: the model reads the history of any reading the boat has now, when a
-question needs it. That takes a provider, but not **Include recent history**. The
-exception is history on another server (**History server address**): that is read
-with the key in the settings, whoever asks, so it takes **Include recent history**
-too, and goes no further back than **How far back**. A lookup sums up numbers; of history in words, such as the navigation state,
-it only says that it is there. The server, key, provider and timeout below apply
-to lookups as well. When lookups cannot be used, history is read as described
-above. See [Lookups](how-it-works.md#lookups).
+With **Answers → Let the model look up readings** on as well, history is not read
+before each question, and the paths chosen for it are not sent. The model reads
+the history of any reading the boat has now, when a question needs it. It sums up
+numbers; of history in words, such as the navigation state, it only says that it
+is there. History on another server (**History server address**) is read no further
+back than **How far back**. The server, key, provider and timeout below apply to
+lookups as well. When lookups cannot be used, history is read as described above.
+See [Lookups](how-it-works.md#lookups).
 
 ## What you need
 
