@@ -429,6 +429,15 @@ describe('lookups in the plugin', () => {
     assert.equal(client.sent.length, 0);
   });
 
+  it('takes a lookup without a name for the mistake it is', async () => {
+    for (const name of ['', undefined]) {
+      const { response, requestMessages } = await ask(plugin(model([call(name), { content: '6.2 knots' }])), 'How fast?');
+      assert.equal(response.answer, '6.2 knots');
+      assert.deepEqual(requestMessages.map(({ role }) => role), ['system', 'user', 'assistant', 'user']);
+      assert.match(requestMessages[3].content, /^\[found by a lookup without a name\]\nThere is no tool/);
+    }
+  });
+
   it('stops a model that asks for lookups without end', async () => {
     let chunks = 0;
     const client = model([{}, { content: '6.2 knots' }]);
