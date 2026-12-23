@@ -12,6 +12,18 @@ read the server's
 (`GET /signalk/v2/api/history/values`) before each question, and put the result
 in the same prompt as the live snapshot, under a `history` key.
 
+With **Answers → Let the model look up readings** on as well, history is not read
+before each question, and the paths chosen for it are not sent. The model reads
+the history of any reading the boat has now, when a question needs it. It sums up
+numbers; of history in words, such as the navigation state, it only says that it
+is there. History on another server (**History server address**) is read no further
+back than **How far back**. The server, key, provider and timeout below apply to
+lookups as well. When lookups cannot be used, history is read as described above.
+Lookups read history only where it is read without them, so that switching them on
+sends no login anywhere new: with only wildcards ticked and no history path chosen,
+they ask for one to be chosen. Any will do.
+See [Lookups](how-it-works.md#lookups).
+
 ## What you need
 
 A history provider plugin has to be installed and recording on the same Signal K
@@ -119,7 +131,7 @@ reverse proxy (nginx on 80 in front of `ListenStream=3000`) has the session
 sent to that proxy, which hands it to this server. If something else answers
 on that port, set `historyServerUrl` to the socket's own port and give it a
 `historyApiKey` (a token issued by this server): only the advertised port is
-sent the operator's session.
+sent the operator's session. That goes for lookups as well.
 
 A `historyServerUrl` (or `SIGNALK_AI_BRIDGE_HISTORY_URL`) with a user name or
 password in it (`http://user:password@host`), one that is not a valid http or

@@ -142,8 +142,13 @@ function isTokenLine(value: unknown): value is { type: 'token'; text: string } {
   return isObjectRecord(value) && value.type === 'token' && typeof value.text === 'string';
 }
 
+function isLookupLine(value: unknown): value is { type: 'lookup'; text: string } {
+  return isObjectRecord(value) && value.type === 'lookup' && typeof value.text === 'string';
+}
+
 /**
- * Stream the answer, calling `onToken` for each fragment.
+ * Stream the answer, calling `onToken` for each fragment, and `onLookup` when
+ * the model looks something up: the text before that was not the answer.
  *
  * The resolved ToolResult is authoritative — it carries the model name, usage
  * and timings that only arrive with the final line — so callers should render
@@ -157,7 +162,8 @@ function isTokenLine(value: unknown): value is { type: 'token'; text: string } {
 export async function streamBridgeRequest(
   api: AppPanelProps,
   request: BridgeRequest,
-  onToken: (text: string) => void
+  onToken: (text: string) => void,
+  onLookup: (text: string) => void = () => {}
 ): Promise<ToolResult> {
   const fetchImpl = api.bridgeFetch ?? globalThis.fetch;
   if (typeof fetchImpl !== 'function') {
@@ -206,6 +212,10 @@ export async function streamBridgeRequest(
 
     if (isTokenLine(parsed)) {
       onToken(parsed.text);
+      return;
+    }
+    if (isLookupLine(parsed)) {
+      onLookup(parsed.text);
       return;
     }
     if (isToolResult(parsed)) {

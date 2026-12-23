@@ -9,6 +9,13 @@ this project uses [semantic versioning](https://semver.org/).
 
 ### Added
 
+- **Let the model look up readings** (`answers.lookups`, off by default). The model
+  finds what a question needs among all of the boat's readings, alarms, recorded
+  history and Watchkeeper's findings, instead of being sent the ticked paths. The
+  panel shows what is being looked up, and what each lookup found. When the model
+  or the server cannot do it, the ticked paths are used and the panel says why.
+  In a trial on a made-up boat with 600 readings it answered 17 of 20 questions
+  right, against 8 with everything ticked; with 142 readings, both answered 19.
 - **Path selections can be put in priority order.** The `AI Path Selection`
   and `History Context` cards list the saved paths with ↑/↓ controls, saved on
   each move. The prompt budget gives earlier entries the first claim on the

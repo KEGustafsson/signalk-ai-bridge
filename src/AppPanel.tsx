@@ -1,8 +1,8 @@
 import React from 'react';
 import { streamBridgeRequest } from './bridgeRuntime.js';
-import type { AskVesselAiResult, ToolResult } from './contracts.js';
+import type { ToolResult } from './contracts.js';
 import type { AppPanelProps } from './panelTypes.js';
-import type { AcceleratorStatus, AiChatMessage, AiHistoryFetchStatus, AiHistoryStatus } from './types.js';
+import type { AcceleratorStatus, AiChatMessage, AiHistoryFetchStatus, AiHistoryStatus, AiLookup, AiLookupStatus } from './types.js';
 import { pickerFromBrowse, retickedFromChange, statusKeepingNewerLists, withSelectionLists, withUnlistedSelection } from './pathSelection.js';
 
 interface AiInput {
@@ -34,6 +34,7 @@ interface BackendStatus {
   readonly keepAlive?: string;
   readonly accelerator?: AcceleratorStatus;
   readonly aiDataPaths?: readonly string[];
+  readonly lookups?: AiLookupStatus;
   readonly history?: AiHistoryStatus;
   readonly signalKSelfId?: string;
   readonly aiAvailable?: boolean;
@@ -476,14 +477,41 @@ function createPromptPreview(value: string): string {
   return `${normalized.slice(0, 117)}...`;
 }
 
-function getAskAiRequestText(result: AskVesselAiResult, fallbackPrompt: string): string {
+/** What was sent for a question; for one that failed, only when that is known. */
+function getAskAiRequestText(result: ToolResult, fallbackPrompt: string): string | undefined {
+  if (result.type === 'error') {
+    return result.requestMessages ? formatAiRequestMessages(result.requestMessages, fallbackPrompt) : undefined;
+  }
   return formatAiRequestMessages(result.requestMessages, result.prompt || fallbackPrompt);
+}
+
+/** Everything the model looked up, and so may have been sent, with what each lookup found. */
+function LookupList({ lookups }: { readonly lookups?: readonly AiLookup[] }) {
+  if (!lookups || lookups.length === 0) return null;
+  return (
+    <details>
+      <summary>What was looked up ({lookups.length})</summary>
+      <ol style={{ margin: '0.5rem 0 0 0', paddingLeft: '1.4rem' }}>
+        {lookups.map((lookup, index) => (
+          <li key={index} style={{ overflowWrap: 'anywhere' }}>
+            {lookup.about}
+            {lookup.automatic ? ' (first search, with your own words)' : ''}
+            {lookup.earlier ? ' (in an earlier attempt, which failed)' : ''}
+            <pre style={{ margin: '0.25rem 0 0.5rem 0', whiteSpace: 'pre-wrap', fontSize: '0.85rem', color: '#475569' }}>
+              {lookup.result}
+            </pre>
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
 }
 
 async function runTool(
   props: AppPanelProps,
   aiInput: AiInput,
-  onToken: (text: string) => void
+  onToken: (text: string) => void,
+  onLookup: (text: string) => void
 ): Promise<ToolResult> {
   return streamBridgeRequest(
     props,
@@ -491,7 +519,8 @@ async function runTool(
       toolId: 'ask-vessel-ai',
       prompt: aiInput.prompt
     },
-    onToken
+    onToken,
+    onLookup
   );
 }
 
@@ -500,6 +529,8 @@ export default function AppPanel(props: AppPanelProps) {
   const [isLoading, setIsLoading] = React.useState<boolean>(false);
   // Text accumulated from the stream, shown until the final result arrives.
   const [streamingAnswer, setStreamingAnswer] = React.useState<string>('');
+  // What the model is looking up at the moment, before it answers.
+  const [lookingUp, setLookingUp] = React.useState<string>('');
   const [aiRequestLog, setAiRequestLog] = React.useState<AiRequestLogEntry[]>([]);
   const [backendStatus, setBackendStatus] = React.useState<BackendStatus | null>(null);
   // The status route is polled once, on mount, and each poll costs the
@@ -624,6 +655,7 @@ export default function AppPanel(props: AppPanelProps) {
 
     setIsLoading(true);
     setStreamingAnswer('');
+    setLookingUp('');
     setToolResult(null);
     const trimmedPrompt = aiInput.prompt.trim();
     setAiRequestLog((previous) => {
@@ -640,21 +672,18 @@ export default function AppPanel(props: AppPanelProps) {
     try {
       const result = await runTool(props, aiInput, (text) => {
         setStreamingAnswer((previous) => previous + text);
+      }, (text) => {
+        // Whatever it said before looking something up was not the answer.
+        setStreamingAnswer('');
+        setLookingUp(text);
       });
       // The result's answer is authoritative — it is the complete text the
       // backend assembled, so the streamed preview is discarded rather than
       // trusted as the final rendering.
       setToolResult(result);
       setStreamingAnswer('');
-      if (result.type === 'ask-vessel-ai-result' && result.context?.history) {
-        const history = result.context.history;
-        setLastHistoryFetch({
-          at: new Date().toISOString(),
-          ok: typeof history.message !== 'string',
-          requestedPaths: history.requestedPaths,
-          seriesCount: history.series ? Object.keys(history.series).length : 0,
-          message: history.message
-        });
+      if (result.historyFetch) {
+        setLastHistoryFetch(result.historyFetch);
       }
       setAiRequestLog((previous) =>
         previous.map((entry) =>
@@ -665,9 +694,7 @@ export default function AppPanel(props: AppPanelProps) {
                 outcome: result.type === 'error' ? 'error' : 'success',
                 model: result.type === 'ask-vessel-ai-result' ? result.response.model : undefined,
                 errorMessage: result.type === 'error' ? result.error.message : undefined,
-                requestText: result.type === 'ask-vessel-ai-result'
-                  ? getAskAiRequestText(result, aiInput.prompt)
-                  : undefined
+                requestText: getAskAiRequestText(result, aiInput.prompt)
               }
             : entry
         )
@@ -682,6 +709,7 @@ export default function AppPanel(props: AppPanelProps) {
   // had recorded when the panel loaded.
   const historyFetch = lastHistoryFetch ?? backendStatus?.history?.lastFetch;
   const historyPaths = backendStatus?.history?.paths ?? [];
+  const lookupsInUse = Boolean(backendStatus?.lookups?.enabled && !backendStatus.lookups.problem);
   // latestStatusRef is kept beside every setBackendStatus call rather than
   // copied here: a render can run before a pending status update is applied,
   // and copying then would put the older status back.
@@ -1061,6 +1089,13 @@ export default function AppPanel(props: AppPanelProps) {
           }}
         >
           <h3 style={{ marginTop: 0 }}>AI Path Selection</h3>
+          {backendStatus?.lookups?.enabled ? (
+            <p style={{ margin: '0 0 0.5rem 0', color: backendStatus.lookups.problem ? '#9a3412' : '#475569' }}>
+              {backendStatus.lookups.problem
+                ? `Lookups are on but cannot be used: ${backendStatus.lookups.problem}. The paths here are sent instead.`
+                : 'Lookups are on: the model finds the readings it needs itself, so nothing has to be ticked here. These paths are only sent if lookups cannot be used.'}
+            </p>
+          ) : null}
           {backendStatus?.aiDataPaths && backendStatus.aiDataPaths.length > 0 ? (
             <>
               <p style={{ margin: '0 0 0.25rem 0', color: '#475569', fontSize: '0.9rem' }}>
@@ -1141,14 +1176,7 @@ export default function AppPanel(props: AppPanelProps) {
                 Source: {backendStatus.history.serverUrl}
                 {backendStatus.history.provider ? ` (provider ${backendStatus.history.provider})` : ''}
               </p>
-              {historyFetch ? (
-                <p style={{ margin: '0.5rem 0 0 0', color: historyFetch.ok ? '#166534' : '#b45309' }}>
-                  Last read {formatTimestamp(historyFetch.at)}:{' '}
-                  {historyFetch.ok
-                    ? `${historyFetch.seriesCount ?? 0} series returned`
-                    : historyFetch.message}
-                </p>
-              ) : (
+              {historyFetch || lookupsInUse ? null : (
                 <p style={{ margin: '0.5rem 0 0 0', color: '#475569' }}>
                   History is read when a question is asked; nothing has been read yet.
                 </p>
@@ -1162,6 +1190,21 @@ export default function AppPanel(props: AppPanelProps) {
               signalk-to-influxdb2 or signalk-parquet.
             </p>
           )}
+          {historyFetch ? (
+            <p style={{ margin: '0.5rem 0 0 0', color: historyFetch.ok ? '#166534' : '#b45309' }}>
+              Last read {formatTimestamp(historyFetch.at)}:{' '}
+              {historyFetch.ok ? `${historyFetch.seriesCount ?? 0} series returned` : historyFetch.message}
+            </p>
+          ) : null}
+          {lookupsInUse ? (
+            <p style={{ margin: '0.5rem 0 0 0', color: '#475569' }}>
+              {!backendStatus?.history?.enabled
+                ? 'Lookups are on, but they read history only while Include recent history is on.'
+                : historyPaths.length === 0
+                  ? 'Lookups are on, but they read history only once a history path is chosen here. Any will do.'
+                  : 'Lookups are on: when a question needs it, the model reads the history of any current reading, whatever is chosen here. It sums up numbers only.'}
+            </p>
+          ) : null}
 
           <PathPicker
             state={historyPathsState}
@@ -1423,7 +1466,9 @@ export default function AppPanel(props: AppPanelProps) {
             <p style={{ margin: 0, fontWeight: 600, color: '#1d4ed8' }}>
               {streamingAnswer.length > 0 ? 'Streaming AI response...' : getLoadingLabel(backendStatus)}
             </p>
-            {streamingAnswer.length > 0 ? (
+            {streamingAnswer.length === 0 && lookingUp.length > 0 ? (
+              <p style={{ margin: 0, color: '#475569' }}>Looking up: {lookingUp}</p>
+            ) : streamingAnswer.length > 0 ? (
               <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
                 {streamingAnswer}
                 <span aria-hidden="true" style={{ color: '#1d4ed8' }}>
@@ -1439,6 +1484,12 @@ export default function AppPanel(props: AppPanelProps) {
         ) : toolResult?.type === 'ask-vessel-ai-result' ? (
           <div style={{ display: 'grid', gap: '0.75rem' }}>
             <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{toolResult.response.answer}</p>
+            {toolResult.lookupsNotUsed ? (
+              <p style={{ margin: 0, color: '#9a3412' }}>
+                Answered from the ticked paths, not by looking readings up: {toolResult.lookupsNotUsed}.
+              </p>
+            ) : null}
+            <LookupList lookups={toolResult.lookups} />
             <p style={{ margin: 0, color: '#475569' }}>
               Model: {toolResult.response.model}
               <br />
@@ -1477,7 +1528,7 @@ export default function AppPanel(props: AppPanelProps) {
             </p>
             {typeof backendStatus?.maxTokens === 'number' &&
             toolResult.response.usage?.completionTokens !== undefined &&
-            toolResult.response.usage.completionTokens >= backendStatus.maxTokens ? (
+            (toolResult.response.usage.answerTokens ?? toolResult.response.usage.completionTokens) >= backendStatus.maxTokens ? (
               <p
                 style={{
                   margin: 0,
@@ -1493,7 +1544,10 @@ export default function AppPanel(props: AppPanelProps) {
             ) : null}
           </div>
         ) : toolResult?.type === 'error' ? (
-          <p style={{ margin: 0, color: '#b91c1c' }}>{toolResult.error.message}</p>
+          <div style={{ display: 'grid', gap: '0.75rem' }}>
+            <p style={{ margin: 0, color: '#b91c1c' }}>{toolResult.error.message}</p>
+            <LookupList lookups={toolResult.lookups} />
+          </div>
         ) : (
           <p style={{ margin: 0 }}>Ask AI to view the model response here.</p>
         )}
@@ -1572,7 +1626,7 @@ export default function AppPanel(props: AppPanelProps) {
                   {entry.errorMessage ? (
                     <p style={{ margin: '0.35rem 0 0 0', color: '#b91c1c' }}>{entry.errorMessage}</p>
                   ) : null}
-                  {entry.outcome === 'success' && entry.requestText ? (
+                  {entry.requestText ? (
                     <div style={{ marginTop: '0.5rem' }}>
                       <button
                         type="button"

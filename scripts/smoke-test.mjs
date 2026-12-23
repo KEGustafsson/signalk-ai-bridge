@@ -50,7 +50,7 @@ assert.match(bridgeRuntimeSource, /plugins\/signalk-ai-bridge\/bridge\/execute/)
 const bridgeServiceSource = fs.readFileSync('lib/bridge-service.cjs', 'utf8');
 assert.match(bridgeServiceSource, /function createBridgeService/);
 assert.match(bridgeServiceSource, /app\.getSelfPath/);
-assert.match(bridgeServiceSource, /case 'ask-vessel-ai'/);
+assert.match(bridgeServiceSource, /'ask-vessel-ai'/);
 
 const pluginSource = fs.readFileSync('index.cjs', 'utf8');
 assert.match(pluginSource, /router\.post\('\/bridge\/execute'/);

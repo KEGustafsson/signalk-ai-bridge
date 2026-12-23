@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * Asks a local model about twenty questions about the boat, three ways each:
- * with the ticked paths, as the plugin does today; with everything ticked; and
- * with lookups. Reads only; nothing on the server or in the plugin's settings
+ * with the ticked paths; with everything ticked; and with lookups, the plugin's
+ * "Let the model look up readings" setting. Reads only; nothing on the server or in the plugin's settings
  * is changed.
  *
  *   node trial/run.mjs                       the Signal K server on this machine
@@ -23,13 +23,12 @@ const require = createRequire(import.meta.url);
 const { getAiAvailability, normalizeAiConfig } = require('../lib/ai-service.cjs');
 const { normalizeAiDataPaths } = require('../lib/bridge-service.cjs');
 const { normalizeHistoryConfig, resolveHistoryPaths } = require('../lib/history-service.cjs');
-const { askToday, askWithLookups } = require('./ask.cjs');
-const { startDemoVessel } = require('./demo-vessel.cjs');
+const { appFor, askLookingUp, askTicked, historyAt } = require('./ask.cjs');
+const { DEMO_FINDINGS, startDemoVessel } = require('./demo-vessel.cjs');
 const { grade } = require('./grade.cjs');
-const { createLookups } = require('./lookups.cjs');
 const { buildQuestions } = require('./questions.cjs');
 const { reportText } = require('./report.cjs');
-const { alarmsOf, appFor, leavesOf } = require('./vessel.cjs');
+const { alarmsOf, findingsOf, leavesOf } = require('../lib/vessel-readings.cjs');
 
 const HELP = `Usage: node trial/run.mjs [options]
   --signalk <url>     Signal K server (default http://localhost:3000)
@@ -266,33 +265,31 @@ async function main() {
     // The same history whatever is ticked, so only the live data differs.
     const historyPaths = resolveHistoryPaths({ ...historyConfig, aiDataPaths: selection });
 
-    const readSource = async (tree) => {
-      const watch = await quietly(getJson(`${base}/plugins/signalk-watchkeeper/watch/status`, token));
-      return {
-        leaves: leavesOf(tree),
-        alarms: alarmsOf(tree),
-        findings: watch && Array.isArray(watch.activeFindings) ? watch.activeFindings.filter((finding) => finding.clearedAt === undefined) : undefined,
-        history: recorded ? history : undefined
-      };
-    };
+    const readSource = (tree) => ({
+      leaves: leavesOf(tree),
+      alarms: alarmsOf(tree),
+      findings: demo ? DEMO_FINDINGS : findingsOf(tree),
+      history: recorded ? historyAt(history) : undefined
+    });
 
     const available = await getAiAvailability(config);
     if (!available.available) throw new Error(`The model is not ready at ${config.baseUrl}: ${available.message || config.model}`);
     const model = available.resolvedModel || config.model;
-    const client = new Ollama({ host: config.baseUrl, fetch: (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(config.requestTimeoutMs) }) });
+    const clientFor = (signal) => new Ollama({ host: config.baseUrl, fetch: (url, init) => fetch(url, { ...init, signal: signal || AbortSignal.timeout(config.requestTimeoutMs) }) });
+    const client = clientFor();
     const { capabilities = [] } = await client.show({ model });
     if ((!args.only || args.only === 'lookup') && !capabilities.includes('tools')) throw new Error(`${model} cannot call tools, so it cannot do lookups. Try gemma4 or qwen3.5.`);
     const disableThinking = capabilities.includes('thinking');
 
     const own = args.questions ? JSON.parse(await readFile(args.questions, 'utf8')) : [];
     if (!Array.isArray(own) || own.some((item) => !item || typeof item.question !== 'string')) throw new Error('--questions is a list of { "question": "…" }.');
-    const firstSource = await readSource(firstTree);
+    const firstSource = readSource(firstTree);
     const questions = buildQuestions(firstSource, { count, own });
     const facts = [
       `${demo ? 'Made-up demo boat' : 'Signal K server'}, ${new Date().toISOString()}`,
       `Model: ${model}, context window ${config.numCtx} tokens`,
       `Boat: ${firstSource.leaves.length} readings, ${selection.length} paths ticked${status ? '' : ' (the plugin was not readable: its default selection, not yours)'}`,
-      `History: ${firstSource.history ? 'recorded' : !history ? 'not read, as its address is not known from here (--history-url)' : history.keyHeld ? `not readable without its key, which only goes to an address given with --history-url (${history.baseUrl}?)` : 'not recorded'}, ${historyConfig.historyEnabled ? 'on' : 'off'} in today\'s method. Watchkeeper: ${firstSource.findings ? 'running' : 'not there'}`
+      `History: ${firstSource.history ? 'recorded' : !history ? 'not read, as its address is not known from here (--history-url)' : history.keyHeld ? `not readable without its key, which only goes to an address given with --history-url (${history.baseUrl}?)` : 'not recorded'}, ${historyConfig.historyEnabled ? 'on' : 'off'} in today\'s method. Watchkeeper: ${firstSource.findings ? 'running' : 'nothing published'}`
     ];
     console.log(facts.map((fact) => `  ${fact}`).join('\n'));
     const open = !isLoopback(config.baseUrl) && new URL(config.baseUrl).protocol === 'http:';
@@ -318,7 +315,7 @@ async function main() {
       for (const method of order.filter((name) => methods.includes(name))) {
         // Read afresh, so the values are live and what is right matches them.
         const tree = await readTree();
-        const source = await readSource(tree);
+        const source = readSource(tree);
         const row = { key: question.id, method, question: question.question, kind: question.kind, covered: isCovered(question, selection, historyConfig, historyPaths) };
         const expected = await question.expect(source);
         if (!expected) continue;
@@ -326,8 +323,8 @@ async function main() {
         try {
           const ticked = method === 'everything' ? everythingIn(tree) : selection;
           const result = method !== 'lookup'
-            ? await askToday({ app: appFor(tree), config: { ...config, ...historyConfig, historyPaths, aiDataPaths: ticked }, client, question: question.question })
-            : await askWithLookups({ source, lookups: createLookups(source), config, client, model, disableThinking, question: question.question });
+            ? await askTicked({ app: appFor(tree), config: { ...config, ...historyConfig, historyPaths, aiDataPaths: ticked }, client, question: question.question })
+            : await askLookingUp({ source, config: { ...config, model }, clientFor, question: question.question });
           Object.assign(row, result, grade(expected, result.answer, { question: question.question, readings: source.leaves.filter((leaf) => typeof leaf.raw === 'number') }));
         } catch (error) {
           Object.assign(row, { verdict: 'failed', why: error.message, seconds: Number(((Date.now() - started) / 1000).toFixed(1)), answer: '' });

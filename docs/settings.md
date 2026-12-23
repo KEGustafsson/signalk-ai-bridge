@@ -14,7 +14,8 @@ are one way, see the [README](../README.md#running-the-model-with-docker-compose
 or an OpenAI-compatible NVIDIA server such as `trtllm-serve` or a NIM container.
 
 Which vessel data is sent is chosen in the plugin's web app, not in this form:
-see [Path selections](#path-selections-chosen-in-the-panel) below.
+see [Path selections](#path-selections-chosen-in-the-panel) below. The exception
+is **Let the model look up readings**, with which the model finds the data itself.
 
 ## How the settings are stored
 
@@ -25,7 +26,7 @@ a section a setting keeps the key it has always had:
 {
   "enabled": true,
   "aiModel": { "backend": "ollama", "baseUrl": "http://localhost:11434", "model": "gemma4", "keepAlive": "30m", "warmupOnStart": true },
-  "answers": { "systemPrompt": "…", "temperature": 0.2, "topP": 0.95, "maxTokens": 2048, "requestTimeoutMs": 120000 },
+  "answers": { "lookups": false, "systemPrompt": "…", "temperature": 0.2, "topP": 0.95, "maxTokens": 2048, "requestTimeoutMs": 120000 },
   "history": { "historyEnabled": false },
   "advanced": { "numCtx": 8192, "numGpu": -1, "gpuAutoTune": true, "numBatch": 512, "numThread": 0 },
   "aiDataPaths": ["navigation.*", "notifications.*"],
@@ -124,7 +125,18 @@ list and keeps every section as it is.
 
 ## Answers
 
-How the model writes its answers. Safe to leave as they are.
+What the model answers from, and how it writes. Safe to leave as they are.
+
+- **Let the model look up readings** (`lookups`, off by default)
+  The model finds what each question needs among all of the boat's readings,
+  alarms and, with **Include recent history** on, recorded history, instead of
+  being sent the ticked paths. Worth
+  switching on when a boat has more readings than fit in one question (several
+  hundred), or to ask about anything without ticking it first. Any reading, the
+  position included, can then go to the model server, and an answer takes longer.
+  It needs Ollama, a model that can call tools (`gemma4` can) and a context window
+  of at least 4096 tokens; without them the ticked paths are used, and the
+  panel says why. See [Lookups](how-it-works.md#lookups)
 
 - **Instructions to the model** (`systemPrompt`)
   Sent as a native system message before every question. The default is tuned
@@ -133,6 +145,8 @@ How the model writes its answers. Safe to leave as they are.
   not ask for unit conversions: angles, temperatures and speeds are already
   converted to degrees, Celsius and knots before the model sees them, and
   asking again gets them converted twice. See [Units](how-it-works.md#units).
+  With lookups on, a shorter instruction of their own takes the default's place,
+  and what you added to the default, or wrote instead of it, follows that.
   Blank uses the default
 
 - **Creativity (temperature)** (`temperature`, default 0.2, 0 to 2)
@@ -158,7 +172,10 @@ How the model writes its answers. Safe to leave as they are.
   `0` disables the timeout entirely, which leaves nothing to stop a wedged
   backend. Metadata calls — listing models, reading GPU residency — are bounded
   separately, at this value or 15 s, whichever is lower, so a wedged backend
-  cannot hold the status page for the whole chat timeout
+  cannot hold the status page for the whole chat timeout. With lookups on, it
+  covers the whole answer: asking Ollama what the model can do, every round, the
+  lookups in between, waiting for a GPU re-tune between two rounds, and the ticked
+  paths when those are used instead
 
 ## History in answers – optional
 
@@ -169,7 +186,8 @@ answer says history was unavailable and uses live data alone. How it works:
 [Vessel history](history.md).
 
 - **Include recent history** (`historyEnabled`, default off)
-  Turn it on once a history provider is recording. The settings below are
+  Turn it on once a history provider is recording. Lookups read history only
+  while it is on, too. The settings below are
   shown only while it is on; values already stored are kept while it is off.
   The history paths are chosen in the panel, see
   [Path selections](#path-selections-chosen-in-the-panel)
@@ -265,7 +283,8 @@ suit most boards. Suggested values for 8 GB Jetson boards are in
   individual leaves they cover — which is why the choice lives there and not in
   the settings form. Prefer a wildcard for a whole branch: it is flattened,
   unit-converted and budgeted leaf by leaf, where a bare branch name is sent as
-  one raw subtree. The saved list is in priority order (↑/↓ in the card). On a
+  one raw subtree. The saved list is in priority order (↑/↓ in the card).
+  While lookups are on, it is only used when they cannot be. On a
   server with security enabled, saving needs a login with write access
 
 - **History paths** (`historyPaths`)
@@ -288,6 +307,7 @@ stores every visible field, defaults included.
 | `apiKey` (blank too) | `SIGNALK_AI_BRIDGE_API_KEY` |
 | `keepAlive` | `SIGNALK_AI_BRIDGE_KEEP_ALIVE` |
 | `warmupOnStart` | `SIGNALK_AI_BRIDGE_WARMUP` |
+| `lookups` | `SIGNALK_AI_BRIDGE_LOOKUPS` |
 | `systemPrompt` (blank too) | `SIGNALK_AI_BRIDGE_SYSTEM_PROMPT` |
 | `requestTimeoutMs` | `SIGNALK_AI_BRIDGE_TIMEOUT_MS` |
 | `historyEnabled` | `SIGNALK_AI_BRIDGE_HISTORY_ENABLED` |

@@ -1,6 +1,6 @@
 'use strict';
 
-const { wordsOf } = require('./vessel.cjs');
+const { wordsOf } = require('../lib/vessel-readings.cjs');
 
 /**
  * Marks an answer against what the boat's data says.

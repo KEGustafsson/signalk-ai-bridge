@@ -1,8 +1,8 @@
 # How Ask AI builds its request
 
-What the plugin sends to the model, and why: streaming, the prompt budget, units
-and model names. None of this needs configuring; it explains what you see in
-"What was sent to AI".
+What the plugin sends to the model, and why: streaming, the prompt budget,
+lookups, units and model names. None of this needs configuring; it explains what
+you see in "What was sent to AI".
 
 ## Streaming
 
@@ -110,6 +110,81 @@ vessel assistant must never give.
 
 The context returned to the panel is unchanged — only what reaches the model is
 compacted.
+
+## Lookups
+
+With **Answers → Let the model look up readings** on, the ticked paths are not
+sent. The model gets the question, the time, position, speed and course, the
+active alarms and an outline of what the boat has, and asks for the rest:
+
+| Lookup | Gives |
+| --- | --- |
+| `search_paths` | Readings that match everyday words, such as "fuel level" |
+| `read_values` | The present value of paths, or of a whole group |
+| `get_history` | How a reading has changed, from the Signal K History API |
+| `list_alarms` | All active alarms, most serious first |
+| `watchkeeper_findings` | What [Watchkeeper](https://github.com/KEGustafsson/signalk-watchkeeper) finds unusual, when it is installed and sends its alerts as Signal K notifications, as it does by default |
+
+They only read. None of them can change anything on the boat. All but history is
+in the data the server holds, Watchkeeper's findings too, so nothing is asked for
+it.
+
+History is read only while **Include recent history** is on and there is a path to
+read it for (one ticked by name, or a chosen history path), from this Signal K
+server or the one in **History server address**. This server is asked with the
+login of whoever asks the question, so nobody gets to see more than they could
+anyway. That holds for `localhost`, `127.0.0.1` and `[::1]` on the port this server
+listens on; a blank address means the same. Any other address is asked with the
+**History API key**, whoever asks, even if it leads back to this server; lookups
+then go no further back than **How far back**. [Vessel history](history.md) tells
+the two apart in detail. Lookups are not limited to the chosen history paths.
+
+`get_history` works for readings the boat has now, and sums up numbers; of history
+in words, such as the navigation state, it only says that it is there. A path that
+is only in the history, such as that of a sensor since removed, cannot be asked
+for, and the model may get a similar reading instead; the result names the one it
+read.
+
+The first search is made for the model, with the question's own words, so a
+simple question is answered in one round. After that it can look things up in at
+most four rounds before it has to answer, and what comes back is kept inside the
+context window. An answer that has to start again, because the GPU ran out of
+memory or was tuned again, gets its four rounds anew, within the same wait: what it
+had found is no longer in front of the model. **What was looked up** under the answer shows every lookup and
+what it found: if an answer looks odd, that is where to see what it is based on.
+It also has what an attempt that failed had looked up, as that may have gone to
+the model server too, and **Ask AI History** has all that was sent. Lookups end
+when the plugin is stopped or its settings are saved.
+
+Search takes English words, because Signal K's paths are in English.
+
+**When it pays.** In a trial with `gemma4:e2b-it-qat` and a made-up boat, twenty
+questions each way:
+
+| Readings on the boat | Everything ticked | Lookups |
+| --- | --- | --- |
+| 142 | 19 right | 19 right |
+| 600 | 8 right | 17 right |
+
+As long as everything fits in the context window, ticking it all does as well and
+answers sooner. Above roughly 300 readings it no longer fits, and lookups are
+better. You can run the [trial](https://github.com/KEGustafsson/signalk-ai-bridge/tree/main/trial)
+on your own boat.
+
+**When it cannot be done.** The ticked paths are sent as usual, and the panel says
+why, when
+
+- the model server is TensorRT-LLM or NIM
+- the model cannot call tools, or Ollama is too old to say whether it can
+- the context window is under 4096 tokens, or a long question, or long
+  instructions of your own, leave no room in it.
+
+This is settled before anything is sent. If the GPU runs out of memory halfway,
+the question is tried again with a smaller context window, but not under those
+4096 tokens: then it ends with an error that says what to lower.
+
+**Units** are friendlier than in the table below: pressures are in bar or hPa, volumes in
+litres, and ratios in per cent.
 
 ## Units
 

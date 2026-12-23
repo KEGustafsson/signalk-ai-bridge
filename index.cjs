@@ -5,7 +5,6 @@ const {
   getAiAvailability,
   resolveOffload,
   normalizeAiConfig,
-  queryAiModel,
   readJsonBody,
   redactUrl,
   resetRuntimeState,
@@ -22,6 +21,7 @@ const {
   resolveHistoryPaths,
   resolveWindow
 } = require('./lib/history-service.cjs');
+const { describeLookups } = require('./lib/lookup-chat.cjs');
 const { SETTING_LABELS, migrateSettings, readSettings, settingsSchema, settingsUiSchema } = require('./lib/settings.cjs');
 
 // A selection is prompt material: every path is prompt-eval work on the GPU,
@@ -178,6 +178,7 @@ module.exports = function createPlugin(app, dependencies = {}) {
       return false;
     }
     res.status(503).json({
+      type: 'error',
       error: { code: 'disabled', message: 'AI Bridge is stopped.' }
     });
     return true;
@@ -235,6 +236,8 @@ module.exports = function createPlugin(app, dependencies = {}) {
         keepAlive: config.keepAlive,
         gpuAutoTune: config.gpuAutoTune,
         aiDataPaths: config.aiDataPaths,
+        // Only asked of a server that answers: a dead one would be waited for twice.
+        lookups: config.lookups && !availability.backendReachable ? { enabled: true } : await describeLookups(config, dependencies),
         history: describeHistory(config),
         signalKSelfId: typeof app.selfId === 'string' ? app.selfId : undefined,
         aiAvailable: availability.available,
@@ -249,21 +252,73 @@ module.exports = function createPlugin(app, dependencies = {}) {
     }
   };
 
+  /**
+   * Tells when the client of a question goes away: `signal` ends the work for
+   * it, `release` stops watching.
+   *
+   * A question the operator walked away from is still a question the GPU is
+   * answering: without this the generation ran to completion for a closed
+   * socket, holding the single Ollama slot the Jetson compose files configure
+   * and queueing the next question behind it.
+   *
+   * It watches the RESPONSE, not the request. On Node 16 and newer an
+   * IncomingMessage emits 'close' as soon as the request body has been fully
+   * received - not when the client goes away - so listening on `req` aborted
+   * every stream the instant readJsonBody() drained the body, before
+   * generation had even started. writeLine() then suppressed every token and
+   * the final result, and the catch block stayed quiet because the signal
+   * said "the client left", so the panel got an empty stream and reported
+   * "Bridge stream ended without a result" for every single question.
+   * Measured on the Node 26 that signalk-server ships: 'close' fires during
+   * the body read, 100% of the time.
+   *
+   * `res` is the object whose lifetime actually tracks the client, and
+   * writableFinished separates a client that hung up mid-answer from a
+   * response we completed ourselves.
+   */
+  const watchClient = (res) => {
+    const gone = new AbortController();
+    const onClose = () => {
+      if (!res.writableFinished) {
+        gone.abort();
+      }
+    };
+    if (res && typeof res.on === 'function') {
+      res.on('close', onClose);
+    }
+    return {
+      signal: gone.signal,
+      release: () => {
+        if (res && typeof res.off === 'function') {
+          res.off('close', onClose);
+        }
+      }
+    };
+  };
+
   /** POST /ai/query: one blocking answer to the body's prompt, with the live context. */
   const queryHandler = async (req, res) => {
     if (rejectIfStopped(res)) {
       return;
     }
+    const client = watchClient(res);
     try {
-      const config = getConfig();
       const body = await readJsonBody(req);
-      const payload = await bridgeService.buildAiPayload(body, config, {
-        authHeaders: authHeadersFromRequest(req)
+      // Again, and only now the settings: the plugin may have stopped, or
+      // restarted with others, while the body came in.
+      if (rejectIfStopped(res)) {
+        return;
+      }
+      const config = getConfig();
+      const result = await bridgeService.ask(body, config, {
+        authHeaders: authHeadersFromRequest(req),
+        signal: client.signal
       });
-      const result = await queryAiModel(payload, config, dependencies);
       res.status(200).json(result);
     } catch (error) {
       sendError(res, error, 502, 'Unknown AI backend failure.');
+    } finally {
+      client.release();
     }
   };
 
@@ -272,17 +327,26 @@ module.exports = function createPlugin(app, dependencies = {}) {
     if (rejectIfStopped(res)) {
       return;
     }
+    const client = watchClient(res);
     try {
-      const config = getConfig();
       const body = await readJsonBody(req);
+      // Again, and only now the settings: the plugin may have stopped, or
+      // restarted with others, while the body came in.
+      if (rejectIfStopped(res)) {
+        return;
+      }
+      const config = getConfig();
       const result = await bridgeService.executeTool(body, config, {
-        authHeaders: authHeadersFromRequest(req)
+        authHeaders: authHeadersFromRequest(req),
+        signal: client.signal
       });
       res.status(200).json(result);
     } catch (error) {
       // executeTool reports backend failures inside a 200 result, so what
       // reaches here is the plugin's own: a bad body, or a bug.
       sendError(res, error, 500, 'Unknown bridge failure.');
+    } finally {
+      client.release();
     }
   };
 
@@ -780,6 +844,7 @@ module.exports = function createPlugin(app, dependencies = {}) {
    * independently parseable, and it survives Express's default handling without
    * needing an event-source content type. Each line is one of
    *   {"type":"token","text":"..."}
+   *   {"type":"lookup","text":"..."}   (what is being looked up; the text so far was not the answer)
    *   {"type":"result", ...}   (the same shape /bridge/execute returns)
    *   {"type":"error","error":{...}}
    *
@@ -792,45 +857,13 @@ module.exports = function createPlugin(app, dependencies = {}) {
     }
     let headersSent = false;
 
-    // A question the operator walked away from is still a question the GPU is
-    // answering: without this the generation ran to completion for a closed
-    // socket, holding the single Ollama slot the Jetson compose files configure
-    // and queueing the next question behind it.
-    //
-    // Watch the RESPONSE, not the request. On Node 16 and newer an
-    // IncomingMessage emits 'close' as soon as the request body has been fully
-    // received - not when the client goes away - so listening on `req` aborted
-    // every stream the instant readJsonBody() drained the body, before
-    // generation had even started. writeLine() then suppressed every token and
-    // the final result, and the catch block stayed quiet because the signal
-    // said "the client left", so the panel got an empty stream and reported
-    // "Bridge stream ended without a result" for every single question.
-    // Measured on the Node 26 that signalk-server ships: 'close' fires during
-    // the body read, 100% of the time.
-    //
-    // `res` is the object whose lifetime actually tracks the client, and
-    // writableFinished separates a client that hung up mid-answer from a
-    // response we completed ourselves.
-    const abortController = new AbortController();
-    const onClientGone = () => {
-      if (!res.writableFinished) {
-        abortController.abort();
-      }
-    };
-    if (res && typeof res.on === 'function') {
-      res.on('close', onClientGone);
-    }
-    const releaseClientListeners = () => {
-      if (res && typeof res.off === 'function') {
-        res.off('close', onClientGone);
-      }
-    };
+    const client = watchClient(res);
 
     const writeLine = (payload) => {
       // res.write on a destroyed socket returns false rather than throwing, so
       // the loop would otherwise keep going and keep formatting output nobody
       // can read.
-      if (abortController.signal.aborted || res.writableEnded) {
+      if (client.signal.aborted || res.writableEnded) {
         return;
       }
       if (!headersSent) {
@@ -851,16 +884,26 @@ module.exports = function createPlugin(app, dependencies = {}) {
     };
 
     try {
-      const config = getConfig();
       const body = await readJsonBody(req);
+      // Again, and only now the settings: the plugin may have stopped, or
+      // restarted with others, while the body came in.
+      if (rejectIfStopped(res)) {
+        return;
+      }
+      const config = getConfig();
       const result = await bridgeService.streamTool(
         body,
         config,
         (text) => {
           writeLine({ type: 'token', text });
         },
-        abortController.signal,
-        { authHeaders: authHeadersFromRequest(req) }
+        client.signal,
+        {
+          authHeaders: authHeadersFromRequest(req),
+          onLookup: (text) => {
+            writeLine({ type: 'lookup', text });
+          }
+        }
       );
 
       // streamTool reports a bad request by *returning* an error result rather
@@ -877,8 +920,9 @@ module.exports = function createPlugin(app, dependencies = {}) {
         (result.error.code === 'validation-failed' || result.error.code === 'disabled');
 
       if (!headersSent && preGeneration && typeof res.status === 'function') {
-        releaseClientListeners();
-        res.status(statusForCode(result.error.code)).json({ error: result.error });
+        client.release();
+        // Whole, as the panel reads it: with what was looked up and sent by then.
+        res.status(statusForCode(result.error.code)).json(result);
         return;
       }
 
@@ -886,7 +930,7 @@ module.exports = function createPlugin(app, dependencies = {}) {
     } catch (error) {
       // The client hanging up is not a failure to report - there is nobody
       // left to report it to, and the headers may already be gone.
-      if (!abortController.signal.aborted) {
+      if (!client.signal.aborted) {
         const message = error instanceof Error ? error.message : 'Unknown bridge failure.';
         const code =
           typeof error === 'object' && error !== null && typeof error.code === 'string' ? error.code : 'unknown';
@@ -894,14 +938,14 @@ module.exports = function createPlugin(app, dependencies = {}) {
         // Nothing has been written yet, so a real status code is still
         // available: a malformed request should not look like a backend fault.
         if (!headersSent && typeof res.status === 'function' && code === 'validation-failed') {
-          releaseClientListeners();
+          client.release();
           res.status(400).json({ error: { code, message } });
           return;
         }
         writeLine({ type: 'error', error: { code, message } });
       }
     } finally {
-      releaseClientListeners();
+      client.release();
       if (!res.writableEnded) {
         res.end();
       }

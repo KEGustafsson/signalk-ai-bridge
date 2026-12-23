@@ -62,7 +62,7 @@ function judge(today, lookup, everything) {
   const passed = checks.every((check) => check.ok);
   const tickAll = !passed && Boolean(everything) && everything.right > today.right && everything.wrong <= today.wrong;
   const advice = passed
-    ? 'Passed: lookups are worth building into the plugin.'
+    ? 'Passed: lookups are worth switching on.'
     : tickAll
       ? 'Not passed: on this boat, ticking everything is the better change, and the plugin can already do it.'
       : "Not passed: keep today's method for now.";
