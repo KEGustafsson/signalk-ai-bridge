@@ -19,8 +19,8 @@ export interface AskVesselAiResult {
   readonly lookups?: readonly AiLookup[];
   /** Why the ticked paths were used although lookups are on. */
   readonly lookupsNotUsed?: string;
-  /** How the last history read went, also one made before this question. */
-  readonly lastHistoryFetch?: AiHistoryFetchStatus;
+  /** How this question's last history read went, when it made one. */
+  readonly historyFetch?: AiHistoryFetchStatus;
 }
 
 export interface ToolErrorResult {
@@ -28,7 +28,9 @@ export interface ToolErrorResult {
   readonly error: ApiError;
   /** What was looked up before it failed. */
   readonly lookups?: readonly AiLookup[];
-  readonly lastHistoryFetch?: AiHistoryFetchStatus;
+  /** What was sent to the model for it, when it was asked to look things up. */
+  readonly requestMessages?: readonly AiChatMessage[];
+  readonly historyFetch?: AiHistoryFetchStatus;
 }
 
 export type ToolResult = AskVesselAiResult | ToolErrorResult;

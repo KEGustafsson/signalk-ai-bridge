@@ -137,10 +137,11 @@ describe('lookups in the plugin', () => {
       [model([{ content: 'ok 1' }], []), {}, /was not found in Ollama's model list/],
       // An older Ollama does not list what a model can do, and this one does not tell it when asked either.
       [model([{ content: 'ok 1' }], [{ name: GEMMA.name, details: GEMMA.details }]), {}, /does not say whether gemma4:e2b-it-qat can call tools/],
-      [model([{ content: 'ok 1' }]), { advanced: { numCtx: 2048 } }, /context window is 2048 tokens/]
+      [model([{ content: 'ok 1' }]), { advanced: { numCtx: 2048 } }, /context window is 2048 tokens/],
+      [model([{ content: 'ok 1' }]), { advanced: { numCtx: 4096 } }, /leave no room for lookups in a context window of 4096 tokens/, `How fast? ${'Please. '.repeat(480)}`]
     ];
-    for (const [client, options, why] of cases) {
-      const result = await ask(plugin(client, { options }), 'How fast?');
+    for (const [client, options, why, question = 'How fast?'] of cases) {
+      const result = await ask(plugin(client, { options }), question);
       assert.equal(result.response && result.response.answer, 'ok 1', JSON.stringify(result));
       assert.match(result.lookupsNotUsed, why);
       // Nothing went to the model on the way there.
@@ -275,24 +276,85 @@ describe('lookups in the plugin', () => {
     assert.deepEqual(failed.lookups.slice(0, 3).map(({ name, earlier }) => [name, earlier]), [['search_paths', true], ['list_alarms', true], ['search_paths', true]]);
   });
 
-  it('shows how a history lookup went where the last history read is shown', async () => {
+  it('tells how a history lookup went to the one who asked, and to nobody else', async () => {
     const path = 'electrical.batteries.house.voltage';
     let reply = () => new Response(JSON.stringify({ values: [{ path, method: 'average' }], data: [[at(), 13.4], [at(), 12.9]] }));
-    const request = plugin(model([call('get_history', { path }), { content: 'Down 0.5 V.' }, call('get_history', { path }), { content: 'Not available.' }]), {
-      fetchImpl: async () => reply(),
-      options: { history: { historyEnabled: true } }
-    });
-    const told = async () => {
-      const { lastHistoryFetch } = await ask(request, 'Battery trend?');
-      assert.deepEqual((await request('/ai/status')).body.history.lastFetch, lastHistoryFetch);
-      return lastHistoryFetch;
-    };
-    const read = await told();
+    const request = plugin(
+      model([call('get_history', { path }), { content: 'Down 0.5 V.' }, call('get_history', { path }), { content: 'Not available.' }, { content: '12.94 V' }]),
+      { fetchImpl: async () => reply() }
+    );
+    const { historyFetch: read } = await ask(request, 'Battery trend?');
     assert.deepEqual([read.ok, read.seriesCount, read.requestedPaths], [true, 1, [path]]);
     reply = () => new Response('', { status: 404 });
-    const missing = await told();
+    const { historyFetch: missing } = await ask(request, 'Battery trend?');
     assert.equal(missing.ok, false);
     assert.equal(typeof missing.message, 'string');
+    // Neither a later question nor the status has it.
+    assert.equal((await ask(request, 'House battery voltage?')).historyFetch, undefined);
+    assert.equal((await request('/ai/status')).body.history.lastFetch, undefined);
+  });
+
+  it('says so when there is history, but not in numbers', async () => {
+    const tree = boat();
+    tree.navigation.state = leaf('motoring');
+    const fetchImpl = async () => new Response(JSON.stringify({ values: [{ path: 'navigation.state', method: 'last' }], data: [[at(), 'anchored'], [at(), 'motoring']] }));
+    const { lookups } = await ask(plugin(model([call('get_history', { path: 'navigation.state' }), { content: 'Not available.' }]), { tree, fetchImpl }), 'When did we leave?');
+    assert.match(lookups[1].result, /^navigation\.state: There is history, but not in numbers/);
+  });
+
+  it('shows everything that was sent, also by an attempt that failed', async () => {
+    const memory = new Error('CUDA error: out of memory');
+    const roles = ({ requestMessages }) => requestMessages.map(({ role }) => role);
+    const failed = await ask(plugin(model([call('list_alarms'), new Error('connection reset')])), 'How fast?');
+    assert.equal(failed.type, 'error');
+    assert.deepEqual(roles(failed), ['system', 'user', 'assistant', 'tool']);
+    assert.match(failed.requestMessages[1].content, /60\.1/);
+    const retried = await ask(plugin(model([call('list_alarms'), memory, { content: '6.2 knots' }])), 'How fast?');
+    assert.equal(retried.response.answer, '6.2 knots');
+    assert.deepEqual(roles(retried), ['system', 'user', 'assistant', 'tool', 'system', 'user']);
+  });
+
+  it('looks nothing more up once the plugin has stopped', async () => {
+    let reply;
+    const waiting = new Promise((resolve) => (reply = resolve));
+    const asked = [];
+    const client = model([{ content: 'Never.' }]);
+    let begun;
+    const under = new Promise((resolve) => (begun = resolve));
+    client.chat = async () => {
+      begun();
+      return waiting;
+    };
+    const request = plugin(client, { fetchImpl: async (url) => asked.push(url) });
+    const asking = ask(request, 'Battery trend?');
+    await under;
+    started.at(-1).stop();
+    started.at(-1).start({ aiModel: { warmupOnStart: false }, answers: { lookups: true } });
+    reply({ message: { role: 'assistant', content: '', ...call('get_history', { path: 'electrical.batteries.house.voltage' }) } });
+    const { error, lookups } = await asking;
+    assert.deepEqual([error.code, error.message], ['disabled', 'AI Bridge stopped or restarted before the answer was ready. Ask again.']);
+    assert.deepEqual(lookups.map(({ name }) => name), ['search_paths']);
+    assert.deepEqual(asked, []);
+  });
+
+  it('ends a model server that stops halfway through an error when the wait is over', async () => {
+    const fetchImpl = async (url, { signal } = {}) => {
+      if (String(url).endsWith('/api/tags')) return new Response(JSON.stringify({ models: [GEMMA] }));
+      return new Response(new ReadableStream({ start: (body) => signal.addEventListener('abort', () => body.error(signal.reason)) }), { status: 500 });
+    };
+    const made = createPlugin(hostOf(boat()), { fetchImpl });
+    const routes = {};
+    made.registerWithRouter({ get() {}, post: (path, handler) => (routes[path] = handler) });
+    made.start({ aiModel: { warmupOnStart: false }, answers: { lookups: true, requestTimeoutMs: 100 } });
+    started.push(made);
+    const open = setTimeout(() => {}, 5000);
+    const from = Date.now();
+    const result = await new Promise((resolve) => {
+      routes['/bridge/execute']({ body: { toolId: 'ask-vessel-ai', prompt: 'How fast?' }, headers: {} }, { status() { return this; }, json: resolve, setHeader() {} });
+    }).finally(() => clearTimeout(open));
+    assert.equal(result.error.code, 'timeout', JSON.stringify(result));
+    // An error's own two seconds do not come on top.
+    assert.ok(Date.now() - from < 1500, `${Date.now() - from} ms`);
   });
 
   it("reads another server's history only once the operator has let it into answers", async () => {

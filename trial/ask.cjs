@@ -99,13 +99,14 @@ async function askTicked({ app, config, client, question }) {
 async function askLookingUp({ source, config, client, question, fetchImpl }) {
   const counted = counting(client);
   const started = Date.now();
-  const { problem, answer, lookups, performance } = await askWithLookups({ prompt: question, source }, config, { ollamaClient: counted.client, ...(fetchImpl ? { fetchImpl } : {}) });
+  const record = { lookups: [], attempts: [] };
+  const { problem, answer, performance } = await askWithLookups({ prompt: question, source }, config, { ollamaClient: counted.client, ...(fetchImpl ? { fetchImpl } : {}) }, record);
   if (problem) throw new Error(`Lookups cannot be used: ${problem}.`);
   return {
     answer,
     seconds: seconds(Date.now() - started),
     rounds: performance.rounds,
-    lookups: lookups.filter((call) => !call.automatic && !call.earlier),
+    lookups: record.lookups.filter((call) => !call.automatic && !call.earlier),
     ...counted.tally
   };
 }

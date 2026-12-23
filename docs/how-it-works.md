@@ -133,9 +133,10 @@ history server elsewhere is asked with its key from the settings, whoever asks, 
 lookups read it only while **Include recent history** is on. Then they are not
 limited to the chosen history paths.
 
-`get_history` works for the readings the boat has now. A path that is only in the
-history, such as that of a sensor since removed, cannot be asked for, and the
-model may get a similar reading instead; the result names the one it read.
+`get_history` works for readings the boat has now, when they are numbers. A path
+that is only in the history, such as that of a sensor since removed, cannot be
+asked for, and the model may get a similar reading instead; the result names the
+one it read.
 
 The first search is made for the model, with the question's own words, so a
 simple question is answered in one round. After that it can look things up in at
@@ -143,7 +144,8 @@ most four rounds before it has to answer, and what comes back is kept inside the
 context window. **What was looked up** under the answer shows every lookup and
 what it found: if an answer looks odd, that is where to see what it is based on.
 It also has what an attempt that failed had looked up, as that may have gone to
-the model server too.
+the model server too, and **Ask AI History** has all that was sent. Lookups end
+when the plugin is stopped or its settings are saved.
 
 Search takes English words, because Signal K's paths are in English.
 
@@ -161,11 +163,16 @@ better. You can run the [trial](https://github.com/KEGustafsson/signalk-ai-bridg
 on your own boat.
 
 **When it cannot be done.** The ticked paths are sent as usual, and the panel says
-why, when the model server is TensorRT-LLM or NIM, the model cannot call tools
-(or Ollama is too old to say whether it can), or the context window is under 4096
-tokens. This is settled before anything is sent. If the GPU runs out of memory
-halfway, the question is tried again with a smaller context window, but not under
-those 4096 tokens: then it ends with an error that says what to lower.
+why, when
+
+- the model server is TensorRT-LLM or NIM
+- the model cannot call tools, or Ollama is too old to say whether it can
+- the context window is under 4096 tokens, or a long question, or long
+  instructions of your own, leave no room in it.
+
+This is settled before anything is sent. If the GPU runs out of memory halfway,
+the question is tried again with a smaller context window, but not under those
+4096 tokens: then it ends with an error that says what to lower.
 
 **Units** are friendlier than in the table below: pressures are in bar or hPa, volumes in
 litres, and ratios in per cent.

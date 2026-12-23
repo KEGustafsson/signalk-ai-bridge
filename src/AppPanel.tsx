@@ -1,6 +1,6 @@
 import React from 'react';
 import { streamBridgeRequest } from './bridgeRuntime.js';
-import type { AskVesselAiResult, ToolResult } from './contracts.js';
+import type { ToolResult } from './contracts.js';
 import type { AppPanelProps } from './panelTypes.js';
 import type { AcceleratorStatus, AiChatMessage, AiHistoryFetchStatus, AiHistoryStatus, AiLookup, AiLookupStatus } from './types.js';
 import { pickerFromBrowse, retickedFromChange, statusKeepingNewerLists, withSelectionLists, withUnlistedSelection } from './pathSelection.js';
@@ -477,7 +477,11 @@ function createPromptPreview(value: string): string {
   return `${normalized.slice(0, 117)}...`;
 }
 
-function getAskAiRequestText(result: AskVesselAiResult, fallbackPrompt: string): string {
+/** What was sent for a question; for one that failed, only when that is known. */
+function getAskAiRequestText(result: ToolResult, fallbackPrompt: string): string | undefined {
+  if (result.type === 'error') {
+    return result.requestMessages ? formatAiRequestMessages(result.requestMessages, fallbackPrompt) : undefined;
+  }
   return formatAiRequestMessages(result.requestMessages, result.prompt || fallbackPrompt);
 }
 
@@ -678,8 +682,8 @@ export default function AppPanel(props: AppPanelProps) {
       // trusted as the final rendering.
       setToolResult(result);
       setStreamingAnswer('');
-      if (result.lastHistoryFetch) {
-        setLastHistoryFetch(result.lastHistoryFetch);
+      if (result.historyFetch) {
+        setLastHistoryFetch(result.historyFetch);
       }
       setAiRequestLog((previous) =>
         previous.map((entry) =>
@@ -690,9 +694,7 @@ export default function AppPanel(props: AppPanelProps) {
                 outcome: result.type === 'error' ? 'error' : 'success',
                 model: result.type === 'ask-vessel-ai-result' ? result.response.model : undefined,
                 errorMessage: result.type === 'error' ? result.error.message : undefined,
-                requestText: result.type === 'ask-vessel-ai-result'
-                  ? getAskAiRequestText(result, aiInput.prompt)
-                  : undefined
+                requestText: getAskAiRequestText(result, aiInput.prompt)
               }
             : entry
         )
@@ -707,6 +709,7 @@ export default function AppPanel(props: AppPanelProps) {
   // had recorded when the panel loaded.
   const historyFetch = lastHistoryFetch ?? backendStatus?.history?.lastFetch;
   const historyPaths = backendStatus?.history?.paths ?? [];
+  const lookupsInUse = Boolean(backendStatus?.lookups?.enabled && !backendStatus.lookups.problem);
   // latestStatusRef is kept beside every setBackendStatus call rather than
   // copied here: a render can run before a pending status update is applied,
   // and copying then would put the older status back.
@@ -1173,14 +1176,7 @@ export default function AppPanel(props: AppPanelProps) {
                 Source: {backendStatus.history.serverUrl}
                 {backendStatus.history.provider ? ` (provider ${backendStatus.history.provider})` : ''}
               </p>
-              {historyFetch ? (
-                <p style={{ margin: '0.5rem 0 0 0', color: historyFetch.ok ? '#166534' : '#b45309' }}>
-                  Last read {formatTimestamp(historyFetch.at)}:{' '}
-                  {historyFetch.ok
-                    ? `${historyFetch.seriesCount ?? 0} series returned`
-                    : historyFetch.message}
-                </p>
-              ) : (
+              {historyFetch || lookupsInUse ? null : (
                 <p style={{ margin: '0.5rem 0 0 0', color: '#475569' }}>
                   History is read when a question is asked; nothing has been read yet.
                 </p>
@@ -1194,11 +1190,17 @@ export default function AppPanel(props: AppPanelProps) {
               signalk-to-influxdb2 or signalk-parquet.
             </p>
           )}
-          {backendStatus?.lookups?.enabled && !backendStatus.lookups.problem ? (
+          {historyFetch ? (
+            <p style={{ margin: '0.5rem 0 0 0', color: historyFetch.ok ? '#166534' : '#b45309' }}>
+              Last read {formatTimestamp(historyFetch.at)}:{' '}
+              {historyFetch.ok ? `${historyFetch.seriesCount ?? 0} series returned` : historyFetch.message}
+            </p>
+          ) : null}
+          {lookupsInUse ? (
             <p style={{ margin: '0.5rem 0 0 0', color: '#475569' }}>
-              {backendStatus.lookups.readsHistory === false
+              {backendStatus?.lookups?.readsHistory === false
                 ? 'Lookups are on, but this history is on another server: the model may only read it when Include recent history is on.'
-                : 'Lookups are on: when a question needs it, the model reads the history of any current reading, whatever is chosen here.'}
+                : 'Lookups are on: when a question needs it, the model reads the history of any current reading that is a number, whatever is chosen here.'}
             </p>
           ) : null}
 
@@ -1622,7 +1624,7 @@ export default function AppPanel(props: AppPanelProps) {
                   {entry.errorMessage ? (
                     <p style={{ margin: '0.35rem 0 0 0', color: '#b91c1c' }}>{entry.errorMessage}</p>
                   ) : null}
-                  {entry.outcome === 'success' && entry.requestText ? (
+                  {entry.requestText ? (
                     <div style={{ marginTop: '0.5rem' }}>
                       <button
                         type="button"
