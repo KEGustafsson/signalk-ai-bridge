@@ -268,6 +268,16 @@ describe('lookups in the plugin', () => {
     assert.equal(client.sent.length, 1);
   });
 
+  it('gives an answer that starts again its four rounds anew', async () => {
+    const words = ['speed', 'battery', 'fuel', 'oven'].map((word) => call('search_paths', { words: word }));
+    const client = model([...words.slice(0, 3), new Error('CUDA error: out of memory'), ...words, { content: '6.2 knots' }]);
+    const { response, lookups } = await ask(plugin(client), 'How fast?');
+    assert.equal(response.answer, '6.2 knots');
+    // Four with tools, and one that can only answer.
+    assert.deepEqual(client.sent.map(({ tools }) => Boolean(tools)), [true, true, true, true, true, true, true, true, false]);
+    assert.deepEqual(lookups.map(({ earlier }) => Boolean(earlier)), [...Array(4).fill(true), ...Array(5).fill(false)]);
+  });
+
   it('keeps what an attempt that failed had looked up', async () => {
     const memory = new Error('CUDA error: out of memory');
     const again = model([call('list_alarms'), memory, { content: '12.94 V' }]);

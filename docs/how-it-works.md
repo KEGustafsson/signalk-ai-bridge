@@ -148,7 +148,9 @@ read.
 The first search is made for the model, with the question's own words, so a
 simple question is answered in one round. After that it can look things up in at
 most four rounds before it has to answer, and what comes back is kept inside the
-context window. **What was looked up** under the answer shows every lookup and
+context window. An answer that has to start again, because the GPU ran out of
+memory or was tuned again, gets its four rounds anew, within the same wait: what it
+had found is no longer in front of the model. **What was looked up** under the answer shows every lookup and
 what it found: if an answer looks odd, that is where to see what it is based on.
 It also has what an attempt that failed had looked up, as that may have gone to
 the model server too, and **Ask AI History** has all that was sent. Lookups end
