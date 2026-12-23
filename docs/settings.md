@@ -174,7 +174,8 @@ What the model answers from, and how it writes. Safe to leave as they are.
   separately, at this value or 15 s, whichever is lower, so a wedged backend
   cannot hold the status page for the whole chat timeout. With lookups on, it
   covers the whole answer: asking Ollama what the model can do, every round, the
-  lookups in between, and the ticked paths when those are used instead
+  lookups in between, waiting for a GPU re-tune between two rounds, and the ticked
+  paths when those are used instead
 
 ## History in answers – optional
 

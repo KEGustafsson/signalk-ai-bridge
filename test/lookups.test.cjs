@@ -3,7 +3,8 @@
 const assert = require('node:assert/strict');
 const { afterEach, describe, it } = require('node:test');
 const createPlugin = require('../index.cjs');
-const { DEFAULT_SYSTEM_PROMPT, whileModelIsStable } = require('../lib/ai-service.cjs');
+const { DEFAULT_SYSTEM_PROMPT, normalizeAiConfig, whileModelIsStable } = require('../lib/ai-service.cjs');
+const { resetOffloadState, restoreOffloadState } = require('../lib/gpu-offload.cjs');
 const { startingPoint } = require('../lib/lookup-chat.cjs');
 const { createLookups } = require('../lib/lookups.cjs');
 const { alarmsOf, findingsOf, leavesOf, selfTree } = require('../lib/vessel-readings.cjs');
@@ -54,7 +55,10 @@ function model(replies, models = [GEMMA]) {
 }
 
 const started = [];
-afterEach(() => started.splice(0).forEach((plugin) => plugin.stop()));
+afterEach(() => {
+  started.splice(0).forEach((plugin) => plugin.stop());
+  resetOffloadState();
+});
 
 /** The plugin, started with lookups on, and its routes. */
 function plugin(ollamaClient, { options = {}, answers = {}, tree = boat(), fetchImpl = async () => new Response('', { status: 404 }) } = {}) {
@@ -429,6 +433,56 @@ describe('lookups in the plugin', () => {
     assert.equal(client.sent.length, 0);
   });
 
+  it('waits for a re-tune between two rounds, and starts again when something else fits', async () => {
+    for (const numCtx of [8192, 6144, 2048]) {
+      const client = model([call('list_alarms'), { content: '12.94 V' }]);
+      const { chat } = client;
+      let settle;
+      let settling;
+      client.chat = async (request) => {
+        const reply = await chat(request);
+        // An operator tunes the GPU again while the first round is answered.
+        settling ??= whileModelIsStable(() => new Promise((resolve) => (settle = resolve)));
+        return reply;
+      };
+      const asking = ask(plugin(client), 'House battery voltage?');
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      assert.equal(client.sent.length, 1, 'not while the model is unloaded');
+      const config = normalizeAiConfig({}, {});
+      if (numCtx !== 8192) restoreOffloadState(config, { numCtx });
+      settle();
+      await settling;
+      const { response, error, lookups } = await asking;
+      if (numCtx === 2048) {
+        assert.match(error.message, /fitted on the GPU again meanwhile, and now the context window is 2048 tokens/);
+        assert.equal(client.sent.length, 1);
+        continue;
+      }
+      assert.equal(response.answer, '12.94 V');
+      assert.deepEqual(client.sent.map(({ options }) => options.num_ctx), [8192, numCtx]);
+      assert.deepEqual(lookups.map(({ earlier }) => Boolean(earlier)), numCtx === 8192 ? [false, false] : [true, true, false]);
+    }
+  });
+
+  it('ends the model request with lookups off too when the plugin stops', async () => {
+    for (const route of ['/bridge/execute', '/bridge/stream']) {
+      let ended = 0;
+      let begun;
+      const under = new Promise((resolve) => (begun = resolve));
+      const fetchImpl = (_url, { signal }) => new Promise((_resolve, reject) => {
+        begun();
+        signal.addEventListener('abort', () => { ended += 1; reject(signal.reason); });
+      });
+      const request = plugin({ models: [GEMMA] }, { fetchImpl, answers: { lookups: false, requestTimeoutMs: 0 } });
+      const asking = request(route, { toolId: 'ask-vessel-ai', prompt: 'How fast?' });
+      await under;
+      started.at(-1).stop();
+      const { body, lines } = await asking;
+      assert.equal((body || lines.at(-1)).error.code, 'disabled', route);
+      assert.equal(ended, 1, route);
+    }
+  });
+
   it('takes a lookup without a name for the mistake it is', async () => {
     for (const name of ['', undefined]) {
       const { response, requestMessages } = await ask(plugin(model([call(name), { content: '6.2 knots' }])), 'How fast?');
@@ -574,16 +628,20 @@ describe('lookups in the plugin', () => {
       asked.push({ origin, login: headers.get('cookie') || headers.get('authorization'), seconds: (Date.parse(searchParams.get('to')) - Date.parse(searchParams.get('from'))) / 1000 });
       return new Response(JSON.stringify({ values: [{ path: 'electrical.batteries.house.voltage', method: 'average' }], data: [[at(), 13.4], [at(), 12.9]] }));
     };
-    const look = async (history) => {
-      const request = plugin(model([call('get_history', { path: 'electrical.batteries.house.voltage' }), { content: 'Down 0.5 V.' }]), { fetchImpl, options: { history } });
+    const look = async (history, options = {}) => {
+      const request = plugin(model([call('get_history', { path: 'electrical.batteries.house.voltage' }), { content: 'Down 0.5 V.' }]), { fetchImpl, options: { history, ...options } });
       const { body } = await request('/bridge/execute', { toolId: 'ask-vessel-ai', prompt: 'Battery trend?' }, { cookie: 'JAUTHENTICATION=me' });
       return body.lookups[1].result;
     };
     const elsewhere = { historyServerUrl: 'https://nas.local:3443', historyApiKey: 'key' };
     for (const history of [{}, elsewhere]) {
       assert.match(await look(history), /History is switched off: turn on "Include recent history"/);
+      // Nor where it would not be read without lookups: only wildcards ticked, and no path chosen.
+      assert.match(await look({ ...history, historyEnabled: true }, { aiDataPaths: ['electrical.*'] }), /No history path is chosen: choose one under "History Context"/);
     }
     assert.deepEqual(asked, []);
+    assert.match(await look({ historyEnabled: true }, { aiDataPaths: ['electrical.*'], historyPaths: ['navigation.speedOverGround'] }), /last 12\.9 V/);
+    asked.length = 0;
 
     // This server as the one who asks, and as far back as the model wants: six hours by default.
     assert.match(await look({ historyEnabled: true }), /over the last 6 h: .*last 12\.9 V/);

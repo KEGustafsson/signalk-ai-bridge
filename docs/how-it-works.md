@@ -129,7 +129,8 @@ They only read. None of them can change anything on the boat. All but history is
 in the data the server holds, Watchkeeper's findings too, so nothing is asked for
 it.
 
-History is read only while **Include recent history** is on, from this Signal K
+History is read only while **Include recent history** is on and there is a path to
+read it for (one ticked by name, or a chosen history path), from this Signal K
 server or the one in **History server address**. This server is asked with the
 login of whoever asks the question, so nobody gets to see more than they could
 anyway. That holds for `localhost`, `127.0.0.1` and `[::1]` on the port this server
