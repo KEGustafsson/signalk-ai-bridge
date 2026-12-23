@@ -384,6 +384,31 @@ describe('lookups in the plugin', () => {
     assert.match(result.error.message, /200 ms/);
   });
 
+  it('ends a TensorRT request too, whole or streamed, that stalls before its headers or after', async () => {
+    for (const route of ['/bridge/execute', '/bridge/stream']) {
+      for (const headers of [false, true]) {
+        let ended = 0;
+        const fetchImpl = (url, { signal }) => {
+          if (!String(url).endsWith('/chat/completions')) return Promise.resolve(new Response(JSON.stringify({ data: [{ id: 'gemma' }] })));
+          return new Promise((resolve, reject) => {
+            const body = new ReadableStream({ cancel: () => { ended += 1; } });
+            if (headers) resolve(new Response(body, { headers: { 'content-type': 'text/event-stream' } }));
+            else signal.addEventListener('abort', () => { ended += 1; reject(signal.reason); });
+          });
+        };
+        const request = plugin(model([]), { fetchImpl, options: { aiModel: { backend: 'tensorrt-llm', baseUrl: 'http://tensorrt.test:8000', model: 'gemma' } } });
+        const asking = request(route, { toolId: 'ask-vessel-ai', prompt: 'How fast?' });
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        started.at(-1).stop();
+        const { body, lines } = await asking;
+        const result = body || lines.at(-1);
+        assert.equal(result.error.code, 'disabled', `${route} ${JSON.stringify(result)}`);
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.equal(ended, 1, `${route}, ${headers ? 'after' : 'before'} its headers`);
+      }
+    }
+  });
+
   it('lets go of a question at once when the plugin stops while the model is being fitted', async () => {
     const client = model([{ content: 'Never.' }]);
     const request = plugin(client);
