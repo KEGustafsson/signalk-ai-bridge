@@ -2,7 +2,7 @@
 
 const { createBridgeService } = require('../lib/bridge-service.cjs');
 const { normalizeHistoryConfig } = require('../lib/history-service.cjs');
-const { askWithLookups } = require('../lib/lookup-chat.cjs');
+const { answerClock, askWithLookups } = require('../lib/lookup-chat.cjs');
 
 /**
  * The ways of asking that the trial compares, each through the plugin's own
@@ -100,7 +100,13 @@ async function askLookingUp({ source, config, client, question, fetchImpl }) {
   const counted = counting(client);
   const started = Date.now();
   const record = { lookups: [], attempts: [] };
-  const { problem, answer } = await askWithLookups({ prompt: question, source }, config, { ollamaClient: counted.client, ...(fetchImpl ? { fetchImpl } : {}) }, record);
+  const clock = answerClock(config.requestTimeoutMs);
+  const { problem, answer } = await askWithLookups(
+    { prompt: question, source, clock },
+    config,
+    { ollamaClient: counted.client, ...(fetchImpl ? { fetchImpl } : {}) },
+    record
+  ).finally(clock.stop);
   if (problem) throw new Error(`Lookups cannot be used: ${problem}.`);
   return {
     answer,

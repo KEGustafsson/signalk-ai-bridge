@@ -172,7 +172,8 @@ What the model answers from, and how it writes. Safe to leave as they are.
   backend. Metadata calls — listing models, reading GPU residency — are bounded
   separately, at this value or 15 s, whichever is lower, so a wedged backend
   cannot hold the status page for the whole chat timeout. With lookups on, it
-  covers the whole answer: every round, and the lookups in between
+  covers the whole answer: asking Ollama what the model can do, every round, the
+  lookups in between, and the ticked paths when those are used instead
 
 ## History in answers – optional
 

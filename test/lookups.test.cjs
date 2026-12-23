@@ -371,6 +371,54 @@ describe('lookups in the plugin', () => {
     assert.equal(client.sent.length, 0);
   });
 
+  it('does not start the wait again when it goes over to the ticked paths', async () => {
+    const later = (ms, value) => new Promise((resolve) => setTimeout(resolve, ms, value));
+    const client = model([{ content: 'Too late.' }], [{ name: GEMMA.name, details: GEMMA.details }]);
+    const { chat } = client;
+    client.chat = async (request) => later(150, await chat(request));
+    const fetchImpl = () => later(100, new Response(JSON.stringify({ capabilities: ['completion'] })));
+    // Each fits in the wait, both together do not.
+    const result = await ask(plugin(client, { answers: { requestTimeoutMs: 200 }, fetchImpl }), 'How fast?');
+    assert.equal(client.sent.length, 1);
+    assert.equal(result.error && result.error.code, 'timeout', JSON.stringify(result.response));
+    assert.match(result.error.message, /200 ms/);
+  });
+
+  it('lets go of a question at once when the plugin stops while the model is being fitted', async () => {
+    const client = model([{ content: 'Never.' }]);
+    const request = plugin(client);
+    let settled;
+    const settling = whileModelIsStable(() => new Promise((resolve) => (settled = resolve)));
+    const asking = ask(request, 'How fast?');
+    await new Promise((resolve) => setImmediate(resolve));
+    started.at(-1).stop();
+    let open;
+    const result = await Promise.race([asking, new Promise((resolve) => (open = setTimeout(resolve, 1000, 'still waiting')))]).finally(() => clearTimeout(open));
+    settled();
+    await settling;
+    assert.equal(result.error && result.error.code, 'disabled', String(result));
+    assert.equal(client.sent.length, 0);
+  });
+
+  it('stops a model that asks for lookups without end', async () => {
+    let chunks = 0;
+    const client = model([{}, { content: '6.2 knots' }]);
+    const { chat } = client;
+    client.chat = async (request) => {
+      const reply = await chat(request);
+      if (client.sent.length > 1) return reply;
+      return (async function* endless() {
+        while (chunks < 5000) {
+          chunks += 1;
+          yield { message: { role: 'assistant', content: '', ...call('search_paths', { words: `speed ${'x'.repeat(1000)}` }) } };
+        }
+      })();
+    };
+    const { lines } = await plugin(client)('/bridge/stream', { toolId: 'ask-vessel-ai', prompt: 'How fast?' });
+    assert.equal(lines.at(-1).response.answer, '6.2 knots');
+    assert.ok(chunks < 300, `${chunks} chunks`);
+  });
+
   it('keeps what the model says and asks for inside the context window', async () => {
     const long = 'speed '.repeat(5000);
     for (const reply of [call('search_paths', { words: long }), { ...call('list_alarms'), content: long }]) {
