@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const { afterEach, describe, it } = require('node:test');
 const createPlugin = require('../index.cjs');
-const { DEFAULT_SYSTEM_PROMPT } = require('../lib/ai-service.cjs');
+const { DEFAULT_SYSTEM_PROMPT, whileModelIsStable } = require('../lib/ai-service.cjs');
 const { startingPoint } = require('../lib/lookup-chat.cjs');
 const { createLookups } = require('../lib/lookups.cjs');
 const { alarmsOf, leavesOf, selfTree } = require('../lib/vessel-readings.cjs');
@@ -205,6 +205,26 @@ describe('lookups in the plugin', () => {
     assert.equal(client.sent.length, 1);
     // What was looked up by then is still told.
     assert.deepEqual(result.lookups.map(({ name }) => name), ['search_paths', 'get_history']);
+  });
+
+  it('has one clock, which starts once the model is settled on the GPU', async () => {
+    const fetchImpl = (url, { signal }) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+    const client = model([call('get_history', { path: 'electrical.batteries.house.voltage' }), { content: 'Down.' }]);
+    const request = plugin(client, { fetchImpl, answers: { requestTimeoutMs: 100 }, options: { history: { historyTimeoutMs: 0 } } });
+    let settled;
+    const settling = whileModelIsStable(() => new Promise((resolve) => (settled = resolve)));
+    const open = setTimeout(() => {}, 5000);
+    const asking = ask(request, 'Battery trend?');
+    // Most of the wait goes by before it starts: it must not count for one and not for the other.
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.equal(client.sent.length, 0);
+    const from = Date.now();
+    settled();
+    await settling;
+    const result = await asking.finally(() => clearTimeout(open));
+    assert.equal(result.error && result.error.code, 'timeout', JSON.stringify(result.response));
+    assert.ok(Date.now() - from >= 95, `${Date.now() - from} ms`);
+    assert.equal(client.sent.length, 1);
   });
 
   it('keeps what an attempt that failed had looked up', async () => {
