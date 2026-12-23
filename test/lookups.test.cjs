@@ -551,8 +551,17 @@ describe('lookups in the plugin', () => {
     assert.match(told, /last 12\.9 V/);
     // And no further back than the settings say: an hour, where the model gets six by default.
     assert.match(told, /over the last 1 h: .* The settings let lookups read this history no further back\.$/);
-    const { searchParams } = new URL(urls[0]);
-    assert.equal(Date.parse(searchParams.get('to')) - Date.parse(searchParams.get('from')), 3600 * 1000);
+    const windowAsked = () => {
+      const { searchParams } = new URL(urls.at(-1));
+      return (Date.parse(searchParams.get('to')) - Date.parse(searchParams.get('from'))) / 1000;
+    };
+    assert.equal(windowAsked(), 3600);
+    // To the second, also when that is no whole minute.
+    for (const seconds of [29, 90]) {
+      await look({ ...elsewhere, historyEnabled: true, historyDuration: `PT${seconds}S` });
+      assert.equal(windowAsked(), seconds);
+    }
+    asked.length = 1;
     assert.equal(readsNow, true);
     assert.deepEqual(asked, ['Bearer key']);
     // This server is asked as whoever asks, so it needs no such word.
