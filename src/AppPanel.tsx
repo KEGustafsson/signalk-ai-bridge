@@ -1200,7 +1200,7 @@ export default function AppPanel(props: AppPanelProps) {
             <p style={{ margin: '0.5rem 0 0 0', color: '#475569' }}>
               {backendStatus?.lookups?.readsHistory === false
                 ? 'Lookups are on, but this history is on another server: the model may only read it when Include recent history is on.'
-                : 'Lookups are on: when a question needs it, the model reads the history of any current reading that is a number, whatever is chosen here.'}
+                : 'Lookups are on: when a question needs it, the model reads the history of any current reading, whatever is chosen here. It sums up numbers only.'}
             </p>
           ) : null}
 

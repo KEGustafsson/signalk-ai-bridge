@@ -382,6 +382,18 @@ describe('trial: the lookup loop', () => {
     assert.match(client.sent[0].messages.at(-1).content, /A first search[^]*electrical\.batteries\.house\.voltage[^:]*: 12\.94 V/);
   });
 
+  it('counts the rounds of an attempt that ran out of memory too, as it does their tokens', async () => {
+    const client = player([call('list_alarms', {}), {}, { content: '12.94 V' }]);
+    const { chat } = client;
+    client.chat = async (request) => {
+      const response = await chat(request);
+      if (client.sent.length === 2) throw new Error('CUDA error: out of memory');
+      return response;
+    };
+    const { rounds, promptTokens } = await ask(client);
+    assert.deepEqual([rounds, promptTokens], [2, 200]);
+  });
+
   it('ends a model going round in circles with a round that has no tools', async () => {
     const client = player([call('search_paths', { words: 'battery' })]);
     const result = await ask(client);

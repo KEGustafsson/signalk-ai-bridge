@@ -15,10 +15,11 @@ const seconds = (ms) => Number((ms / 1000).toFixed(1));
 
 /** Adds up what Ollama reports about each request. */
 function newTally() {
-  const tally = { promptTokens: 0, answerTokens: 0, promptMs: 0, answerMs: 0, largestPrompt: 0 };
+  const tally = { rounds: 0, promptTokens: 0, answerTokens: 0, promptMs: 0, answerMs: 0, largestPrompt: 0 };
   return {
     tally,
     add(response) {
+      tally.rounds += 1;
       const prompt = Number(response.prompt_eval_count) || 0;
       tally.promptTokens += prompt;
       tally.largestPrompt = Math.max(tally.largestPrompt, prompt);
@@ -88,7 +89,6 @@ async function askTicked({ app, config, client, question }) {
   return {
     answer: String(result.response.answer ?? '').trim(),
     seconds: seconds(Date.now() - started),
-    rounds: 1,
     leftOut: Number((/(\d+) further path\(s\) omitted/.exec(sent) || [])[1] || 0),
     sent,
     ...counted.tally
@@ -100,12 +100,11 @@ async function askLookingUp({ source, config, client, question, fetchImpl }) {
   const counted = counting(client);
   const started = Date.now();
   const record = { lookups: [], attempts: [] };
-  const { problem, answer, performance } = await askWithLookups({ prompt: question, source }, config, { ollamaClient: counted.client, ...(fetchImpl ? { fetchImpl } : {}) }, record);
+  const { problem, answer } = await askWithLookups({ prompt: question, source }, config, { ollamaClient: counted.client, ...(fetchImpl ? { fetchImpl } : {}) }, record);
   if (problem) throw new Error(`Lookups cannot be used: ${problem}.`);
   return {
     answer,
     seconds: seconds(Date.now() - started),
-    rounds: performance.rounds,
     lookups: record.lookups.filter((call) => !call.automatic && !call.earlier),
     ...counted.tally
   };

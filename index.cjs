@@ -179,6 +179,7 @@ module.exports = function createPlugin(app, dependencies = {}) {
       return false;
     }
     res.status(503).json({
+      type: 'error',
       error: { code: 'disabled', message: 'AI Bridge is stopped.' }
     });
     return true;
@@ -263,8 +264,13 @@ module.exports = function createPlugin(app, dependencies = {}) {
       return;
     }
     try {
-      const config = getConfig();
       const body = await readJsonBody(req);
+      // Again, and only now the settings: the plugin may have stopped, or
+      // restarted with others, while the body came in.
+      if (rejectIfStopped(res)) {
+        return;
+      }
+      const config = getConfig();
       const result = await bridgeService.ask(body, config, {
         authHeaders: authHeadersFromRequest(req)
       });
@@ -280,8 +286,13 @@ module.exports = function createPlugin(app, dependencies = {}) {
       return;
     }
     try {
-      const config = getConfig();
       const body = await readJsonBody(req);
+      // Again, and only now the settings: the plugin may have stopped, or
+      // restarted with others, while the body came in.
+      if (rejectIfStopped(res)) {
+        return;
+      }
+      const config = getConfig();
       const result = await bridgeService.executeTool(body, config, {
         authHeaders: authHeadersFromRequest(req)
       });
@@ -859,8 +870,13 @@ module.exports = function createPlugin(app, dependencies = {}) {
     };
 
     try {
-      const config = getConfig();
       const body = await readJsonBody(req);
+      // Again, and only now the settings: the plugin may have stopped, or
+      // restarted with others, while the body came in.
+      if (rejectIfStopped(res)) {
+        return;
+      }
+      const config = getConfig();
       const result = await bridgeService.streamTool(
         body,
         config,
@@ -891,7 +907,8 @@ module.exports = function createPlugin(app, dependencies = {}) {
 
       if (!headersSent && preGeneration && typeof res.status === 'function') {
         releaseClientListeners();
-        res.status(statusForCode(result.error.code)).json({ error: result.error });
+        // Whole, as the panel reads it: with what was looked up and sent by then.
+        res.status(statusForCode(result.error.code)).json(result);
         return;
       }
 

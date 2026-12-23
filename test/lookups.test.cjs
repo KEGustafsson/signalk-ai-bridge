@@ -67,7 +67,7 @@ function plugin(ollamaClient, { options = {}, answers = {}, tree = boat(), fetch
   made.registerWithRouter({ get: (path, handler) => (routes[path] = handler), post: (path, handler) => (routes[path] = handler) });
   made.start({ ...options, aiModel: { warmupOnStart: false, ...options.aiModel }, answers: { lookups: true, ...answers } });
   started.push(made);
-  return async (path, body, headers = {}) => {
+  return async (path, body, headers = {}, req = { body, headers }) => {
     const lines = [];
     const res = {
       statusCode: 200, writableEnded: false,
@@ -77,7 +77,7 @@ function plugin(ollamaClient, { options = {}, answers = {}, tree = boat(), fetch
       write(line) { lines.push(JSON.parse(line)); },
       end() { this.writableEnded = true; }
     };
-    await routes[path]({ body, headers }, res);
+    await routes[path](req, res);
     return { status: res.statusCode, body: res.body, lines };
   };
 }
@@ -335,6 +335,78 @@ describe('lookups in the plugin', () => {
     assert.deepEqual([error.code, error.message], ['disabled', 'AI Bridge stopped or restarted before the answer was ready. Ask again.']);
     assert.deepEqual(lookups.map(({ name }) => name), ['search_paths']);
     assert.deepEqual(asked, []);
+  });
+
+  it('sends nothing for a question that was still being prepared when the plugin stopped', async () => {
+    let reply;
+    const waiting = new Promise((resolve) => (reply = resolve));
+    let begun;
+    const under = new Promise((resolve) => (begun = resolve));
+    const asked = [];
+    const client = model([{ content: 'Never.' }], [{ name: GEMMA.name, details: GEMMA.details }]);
+    const request = plugin(client, {
+      options: { history: { historyEnabled: true } },
+      fetchImpl: async (url) => {
+        if (!String(url).endsWith('/api/show')) return asked.push(url);
+        begun();
+        return waiting;
+      }
+    });
+    const asking = ask(request, 'Battery trend?');
+    await under;
+    started.at(-1).stop();
+    // It cannot call tools, which on its own means the ticked paths.
+    reply(new Response(JSON.stringify({ capabilities: ['completion'] })));
+    assert.equal((await asking).error.code, 'disabled');
+    assert.deepEqual([asked, client.sent], [[], []]);
+  });
+
+  it('answers with the settings there are once the whole question is in', async () => {
+    const late = () => {
+      let send;
+      const waiting = new Promise((resolve) => (send = resolve));
+      const req = { headers: {}, async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify(await waiting)); } };
+      return { req, send: () => send({ toolId: 'ask-vessel-ai', prompt: 'How fast?' }) };
+    };
+    for (const route of ['/bridge/execute', '/bridge/stream', '/ai/query']) {
+      const client = model([{ content: '6.2 knots' }]);
+      const request = plugin(client);
+      const [stopped, restarted] = [late(), late()];
+      const first = request(route, undefined, {}, stopped.req);
+      started.at(-1).stop();
+      stopped.send();
+      assert.equal((await first).status, 503, route);
+      assert.equal(client.sent.length, 0);
+
+      started.at(-1).start({ aiModel: { warmupOnStart: false }, answers: { lookups: true } });
+      const second = request(route, undefined, {}, restarted.req);
+      started.at(-1).stop();
+      started.at(-1).start({ aiModel: { warmupOnStart: false }, answers: { lookups: false } });
+      restarted.send();
+      assert.equal((await second).status, 200, route);
+      // With the new settings: no lookups.
+      assert.deepEqual(client.sent.map(({ tools }) => tools), [undefined]);
+    }
+  });
+
+  it('streams the whole error when the plugin stops before the first word', async () => {
+    let begun;
+    const under = new Promise((resolve) => (begun = resolve));
+    let reply;
+    const client = model([]);
+    client.chat = () => {
+      begun();
+      return new Promise((resolve) => (reply = resolve));
+    };
+    const request = plugin(client);
+    const asking = request('/bridge/stream', { toolId: 'ask-vessel-ai', prompt: 'How fast?' });
+    await under;
+    started.at(-1).stop();
+    reply({ message: { role: 'assistant', content: '' } });
+    const { status, body } = await asking;
+    assert.deepEqual([status, body.type, body.error.code], [503, 'error', 'disabled']);
+    assert.deepEqual(body.lookups.map(({ name }) => name), ['search_paths']);
+    assert.deepEqual(body.requestMessages.map(({ role }) => role), ['system', 'user']);
   });
 
   it('ends a model server that stops halfway through an error when the wait is over', async () => {

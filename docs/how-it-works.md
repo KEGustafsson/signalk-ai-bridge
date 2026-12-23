@@ -133,10 +133,11 @@ history server elsewhere is asked with its key from the settings, whoever asks, 
 lookups read it only while **Include recent history** is on. Then they are not
 limited to the chosen history paths.
 
-`get_history` works for readings the boat has now, when they are numbers. A path
-that is only in the history, such as that of a sensor since removed, cannot be
-asked for, and the model may get a similar reading instead; the result names the
-one it read.
+`get_history` works for readings the boat has now, and sums up numbers; of history
+in words, such as the navigation state, it only says that it is there. A path that
+is only in the history, such as that of a sensor since removed, cannot be asked
+for, and the model may get a similar reading instead; the result names the one it
+read.
 
 The first search is made for the model, with the question's own words, so a
 simple question is answered in one round. After that it can look things up in at
