@@ -464,6 +464,25 @@ describe('lookups in the plugin', () => {
     }
   });
 
+  it('takes the new fit when a re-tune ends while the question is being prepared', async () => {
+    let answer;
+    let begun;
+    const under = new Promise((resolve) => (begun = resolve));
+    const client = model([{ content: '12.94 V' }], [{ name: GEMMA.name, details: GEMMA.details }]);
+    const request = plugin(client, {
+      fetchImpl: () => new Promise((resolve) => {
+        begun();
+        answer = () => resolve(new Response(JSON.stringify({ capabilities: ['completion', 'tools'] })));
+      })
+    });
+    const asking = ask(request, 'House battery voltage?');
+    await under;
+    restoreOffloadState(normalizeAiConfig({}, {}), { numCtx: 6144 });
+    answer();
+    assert.equal((await asking).response.answer, '12.94 V');
+    assert.deepEqual(client.sent.map(({ options }) => options.num_ctx), [6144]);
+  });
+
   it('ends the model request with lookups off too when the plugin stops', async () => {
     for (const route of ['/bridge/execute', '/bridge/stream']) {
       let ended = 0;
