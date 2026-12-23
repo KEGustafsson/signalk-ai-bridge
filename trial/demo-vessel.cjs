@@ -124,9 +124,11 @@ const NOTIFICATIONS = {
   'electrical.batteries.bowThruster.voltage': ['warn', 'Bow thruster battery voltage is low']
 };
 
-const FINDINGS = [
-  { severity: 'warn', title: 'Main exhaust temperature higher than usual', message: '49.3 °C, usually 43.0 °C – clearly outside its normal range', path: 'propulsion.main.exhaustTemperature' },
-  { severity: 'warn', title: 'LTE rsrp lower than usual', message: '-97, usually -84 – a little outside its normal range', path: 'networking.lte.rsrp' }
+// As Watchkeeper publishes them. Kept beside the boat's own alarms, not among
+// them, so that the questions about alarms are about those only.
+const DEMO_FINDINGS = [
+  { state: 'warn', message: 'Main exhaust temperature higher than usual for 3 h: 49.3 °C, usually 43.0 °C – clearly outside its normal range' },
+  { state: 'warn', message: 'LTE rsrp lower than usual for 40 min: -97, usually -84 – a little outside its normal range' }
 ];
 
 // A selection an owner might plausibly have saved: the instruments, the
@@ -214,7 +216,6 @@ function startDemoVessel({ readings = 0 } = {}) {
       for (let at = from; at <= to; at += step) data.push([new Date(at).toISOString(), ...paths.map((path) => pastValue(path, at, from, to))]);
       return send({ context: 'vessels.self', range: { from: new Date(from).toISOString(), to: new Date(to).toISOString() }, values: paths.map((path) => ({ path, method: 'average' })), data });
     }
-    if (url.pathname === '/plugins/signalk-watchkeeper/watch/status') return send({ running: true, activeFindings: FINDINGS });
     if (url.pathname === '/plugins/signalk-ai-bridge/ai/status') {
       return send({ backend: 'ollama', aiDataPaths: SELECTION, history: { enabled: true, derived: true, durationSeconds: 21600, samples: 12, paths: [] } });
     }
@@ -225,4 +226,4 @@ function startDemoVessel({ readings = 0 } = {}) {
   });
 }
 
-module.exports = { SELECTION, startDemoVessel, vesselTree };
+module.exports = { DEMO_FINDINGS, SELECTION, startDemoVessel, vesselTree };

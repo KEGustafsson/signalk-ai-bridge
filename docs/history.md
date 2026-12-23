@@ -18,7 +18,7 @@ sent: the model reads the history of any reading the boat has now, when a
 question needs it. That takes a provider, but not **Include recent history**. The
 exception is history on another server (**History server address**): that is read
 with the key in the settings, whoever asks, so it takes **Include recent history**
-too. A lookup sums up numbers; of history in words, such as the navigation state,
+too, and goes no further back than **How far back**. A lookup sums up numbers; of history in words, such as the navigation state,
 it only says that it is there. The server, key, provider and timeout below apply
 to lookups as well. When lookups cannot be used, history is read as described
 above. See [Lookups](how-it-works.md#lookups).

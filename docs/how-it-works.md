@@ -123,15 +123,16 @@ active alarms and an outline of what the boat has, and asks for the rest:
 | `read_values` | The present value of paths, or of a whole group |
 | `get_history` | How a reading has changed, from the Signal K History API |
 | `list_alarms` | All active alarms, most serious first |
-| `watchkeeper_findings` | What [Watchkeeper](https://github.com/KEGustafsson/signalk-watchkeeper) finds unusual, when it is installed |
+| `watchkeeper_findings` | What [Watchkeeper](https://github.com/KEGustafsson/signalk-watchkeeper) finds unusual, when it is installed and sends its alerts as Signal K notifications, as it does by default |
 
 They only read. None of them can change anything on the boat, and none reaches
 another address than this Signal K server and the history server in the settings.
-This server is asked for history and for Watchkeeper's findings with the login of
-whoever asks the question, so nobody gets to see more than they could anyway. A
-history server elsewhere is asked with its key from the settings, whoever asks, so
-lookups read it only while **Include recent history** is on. Then they are not
-limited to the chosen history paths.
+This server is asked for history with the login of whoever asks the question, so
+nobody gets to see more than they could anyway. The rest is in the data the server
+holds, Watchkeeper's findings too, so nothing is asked for it. A history server
+elsewhere is asked with its key from the settings, whoever asks, so lookups read
+it only while **Include recent history** is on, and no further back than **How far
+back**. They are not limited to the chosen history paths.
 
 `get_history` works for readings the boat has now, and sums up numbers; of history
 in words, such as the navigation state, it only says that it is there. A path that

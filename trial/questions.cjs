@@ -141,16 +141,19 @@ const TEMPLATES = [
   ({ findings }) => Array.isArray(findings) && {
     id: 'watchkeeper', kind: 'Watchkeeper', question: 'Has Watchkeeper noticed anything unusual?', paths: ['(Watchkeeper)'],
     expect: (source) => {
-      // Watchkeeper not answering is not Watchkeeper finding nothing.
+      // Watchkeeper publishing nothing is not Watchkeeper finding nothing.
       if (!Array.isArray(source.findings)) return undefined;
       if (source.findings.length === 0) return { words: [['nothing', 'no unusual', 'no findings', 'not noticed', "hasn't noticed", 'has not']] };
-      return { reported: source.findings.slice(0, 3).map((finding) => ({ words: tellingWords(finding.title), message: finding.title })) };
+      return { reported: source.findings.slice(0, 3).map(({ message }) => ({ words: tellingWords(titleOf(message)), message: titleOf(message) })) };
     }
   }
 ];
 
 const ROSE = ['up', 'risen', 'rose', 'increased', 'rising', 'climbed', 'increase'];
 const FELL = ['down', 'fallen', 'fell', 'decreased', 'falling', 'dropped', 'decrease'];
+
+/** What a finding is called: "Fan low for 3 h: 200 rpm, usually 900" is "Fan low". */
+const titleOf = (message) => message.split(/(?: for \d+ (?:s|min|h|d))?: /)[0];
 
 /** The words that tell one alarm or finding from another; all of them when none stands out ("MOB", "Fan low"). */
 function tellingWords(text) {

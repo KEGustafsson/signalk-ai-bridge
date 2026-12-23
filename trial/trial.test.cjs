@@ -89,7 +89,7 @@ describe('trial: lookups', () => {
   });
 
   it('tells no Watchkeeper from nothing found', async () => {
-    assert.match(await lookups.call('watchkeeper_findings', {}), /did not answer/);
+    assert.match(await lookups.call('watchkeeper_findings', {}), /has published nothing/);
     assert.match(await createLookups(sourceOf(undefined, { findings: [] })).call('watchkeeper_findings', {}), /nothing unusual/);
   });
 
@@ -323,7 +323,7 @@ describe('trial: questions', () => {
   });
 
   it('can mark an alarm or a finding with only short words', async () => {
-    const source = sourceOf({ notifications: { mob: { value: { state: 'emergency', message: 'MOB' } } } }, { findings: [{ severity: 'warn', title: 'Fan low', message: '' }] });
+    const source = sourceOf({ notifications: { mob: { value: { state: 'emergency', message: 'MOB' } } } }, { findings: [{ state: 'warn', message: 'Fan low for 3 h: 200 rpm, usually 900 rpm' }] });
     const expected = async (id) => buildQuestions(source).find((item) => item.id === id).expect(source);
     assert.equal(grade(await expected('alarms'), 'No active alarms.').verdict, 'wrong');
     assert.equal(grade(await expected('alarms'), 'MOB is active.').verdict, 'right');
@@ -337,7 +337,7 @@ describe('trial: questions', () => {
     assert.equal(question.expect(sourceOf(tree)), undefined);
   });
 
-  it('does not take Watchkeeper failing to answer for an all-clear', () => {
+  it('does not take Watchkeeper publishing nothing for an all-clear', () => {
     const question = buildQuestions(sourceOf(undefined, { findings: [] })).find((item) => item.id === 'watchkeeper');
     assert.equal(question.expect(sourceOf(undefined, { findings: undefined })), undefined);
   });
@@ -368,7 +368,7 @@ describe('trial: the lookup loop', () => {
   const config = normalizeAiConfig({ baseUrl: 'http://ollama.test:11434' }, {});
   // The model list is not read from whatever Ollama this computer has.
   const listing = async () => new Response(JSON.stringify({ models: [{ name: 'gemma4:e2b-it-qat', capabilities: ['completion', 'tools'] }] }));
-  const ask = (client, question = 'House battery voltage?') => askLookingUp({ source: sourceOf(), config, client, question, fetchImpl: listing });
+  const ask = (client, question = 'House battery voltage?') => askLookingUp({ source: sourceOf(), config, clientFor: () => client, question, fetchImpl: listing });
 
   it('hands the result back and returns the answer', async () => {
     const client = player([call('search_paths', { words: 'house battery voltage' }), { content: '12.94 V' }]);

@@ -67,7 +67,7 @@ function plugin(ollamaClient, { options = {}, answers = {}, tree = boat(), fetch
   made.registerWithRouter({ get: (path, handler) => (routes[path] = handler), post: (path, handler) => (routes[path] = handler) });
   made.start({ ...options, aiModel: { warmupOnStart: false, ...options.aiModel }, answers: { lookups: true, ...answers } });
   started.push(made);
-  return async (path, body, headers = {}, req = { body, headers }) => {
+  return async (path, body, headers = {}, req = { body, headers }, more = {}) => {
     const lines = [];
     const res = {
       statusCode: 200, writableEnded: false,
@@ -75,7 +75,8 @@ function plugin(ollamaClient, { options = {}, answers = {}, tree = boat(), fetch
       status(code) { this.statusCode = code; return this; },
       json(value) { this.body = value; },
       write(line) { lines.push(JSON.parse(line)); },
-      end() { this.writableEnded = true; }
+      end() { this.writableEnded = true; },
+      ...more
     };
     await routes[path](req, res);
     return { status: res.statusCode, body: res.body, lines };
@@ -528,9 +529,13 @@ describe('lookups in the plugin', () => {
 
   it("reads another server's history only once the operator has let it into answers", async () => {
     const elsewhere = { historyServerUrl: 'https://nas.local:3443', historyApiKey: 'key' };
+    const urls = [];
     const asked = [];
     const fetchImpl = async (url, init) => {
-      if (String(url).includes('/history/')) asked.push(new Headers(init.headers).get('authorization'));
+      if (String(url).includes('/history/')) {
+        asked.push(new Headers(init.headers).get('authorization'));
+        urls.push(String(url));
+      }
       return new Response(JSON.stringify({ values: [{ path: 'electrical.batteries.house.voltage', method: 'average' }], data: [[at(), 13.4], [at(), 12.9]] }));
     };
     const look = async (history) => {
@@ -544,6 +549,10 @@ describe('lookups in the plugin', () => {
     assert.deepEqual(asked, []);
     const [told, readsNow] = await look({ ...elsewhere, historyEnabled: true });
     assert.match(told, /last 12\.9 V/);
+    // And no further back than the settings say: an hour, where the model gets six by default.
+    assert.match(told, /over the last 1 h: .* The settings let lookups read this history no further back\.$/);
+    const { searchParams } = new URL(urls[0]);
+    assert.equal(Date.parse(searchParams.get('to')) - Date.parse(searchParams.get('from')), 3600 * 1000);
     assert.equal(readsNow, true);
     assert.deepEqual(asked, ['Bearer key']);
     // This server is asked as whoever asks, so it needs no such word.
@@ -557,27 +566,47 @@ describe('lookups in the plugin', () => {
     assert.equal(client.sent.length, 0);
   });
 
-  it('asks history and Watchkeeper of this server only, as the one who asks', async () => {
+  it('asks history of this server as the one who asks, and Watchkeeper not at all: its findings are in the data', async () => {
     const asked = [];
     const fetchImpl = async (url, init) => {
       asked.push([String(url).split('?')[0], new Headers(init.headers).get('cookie')]);
-      return String(url).includes('/watch/status')
-        ? new Response(JSON.stringify({ activeFindings: [{ severity: 'warn', title: 'Fan low', message: 'Below normal' }, { title: 'Old', clearedAt: 1 }] }))
-        : new Response(JSON.stringify({ values: [{ path: 'electrical.batteries.house.voltage', method: 'average' }], data: [[at(), 13.4], [at(), 12.9]] }));
+      return new Response(JSON.stringify({ values: [{ path: 'electrical.batteries.house.voltage', method: 'average' }], data: [[at(), 13.4], [at(), 12.9]] }));
+    };
+    const tree = boat();
+    tree.notifications.watchkeeper = {
+      fan: leaf({ state: 'warn', message: 'Fan low for 3 h: 200 rpm, usually 900 rpm' }),
+      pump: leaf({ state: 'normal', message: 'Back to normal: Pump running often' })
     };
     const client = model([
       { tool_calls: [...call('watchkeeper_findings').tool_calls, ...call('get_history', { path: 'electrical.batteries.house.voltage', hours: 3 }).tool_calls] },
       { content: 'Down 0.5 V.' }
     ]);
-    const { body } = await plugin(client, { fetchImpl })('/bridge/execute', { toolId: 'ask-vessel-ai', prompt: 'Battery trend?' }, { cookie: 'JAUTHENTICATION=me' });
+    const { body } = await plugin(client, { fetchImpl, tree })('/bridge/execute', { toolId: 'ask-vessel-ai', prompt: 'Battery trend?' }, { cookie: 'JAUTHENTICATION=me' });
     assert.deepEqual(body.lookups.slice(1).map(({ result }) => result), [
-      'warn: Fan low. Below normal',
+      'warn: Fan low for 3 h: 200 rpm, usually 900 rpm',
       'electrical.batteries.house.voltage over the last 3 h: first 13.4 V, last 12.9 V (down by 0.5 V), lowest 12.9 V, highest 13.4 V, average 13.15 V.'
     ]);
-    assert.deepEqual(asked, [
-      ['http://localhost:3999/plugins/signalk-watchkeeper/watch/status', 'JAUTHENTICATION=me'],
-      ['http://localhost:3999/signalk/v2/api/history/values', 'JAUTHENTICATION=me']
-    ]);
+    assert.deepEqual(asked, [['http://localhost:3999/signalk/v2/api/history/values', 'JAUTHENTICATION=me']]);
+  });
+
+  it('ends the work for a client that hangs up, on every route', async () => {
+    for (const [route, body] of [['/ai/query', { prompt: 'Battery trend?' }], ['/bridge/execute', { toolId: 'ask-vessel-ai', prompt: 'Battery trend?' }], ['/bridge/stream', { toolId: 'ask-vessel-ai', prompt: 'Battery trend?' }]]) {
+      const asked = [];
+      const client = model([call('get_history', { path: 'electrical.batteries.house.voltage' }), { content: 'Down.' }]);
+      const { chat } = client;
+      let hangUp;
+      client.chat = async (request) => {
+        hangUp();
+        return chat(request);
+      };
+      const request = plugin(client, { fetchImpl: async (url) => asked.push(url) });
+      const listeners = new Set();
+      hangUp = () => listeners.forEach((onClose) => onClose());
+      await request(route, body, {}, undefined, { on: (event, listener) => event === 'close' && listeners.add(listener), off: (_event, listener) => listeners.delete(listener) });
+      assert.equal(client.sent.length, 1, route);
+      assert.deepEqual(asked, [], route);
+      assert.equal(listeners.size, 0, route);
+    }
   });
 });
 

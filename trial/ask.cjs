@@ -58,7 +58,7 @@ function historyAt({ baseUrl, token = '', provider = '' }) {
   return {
     app: {},
     // Given for the trial, so it may be read wherever it is.
-    config: normalizeHistoryConfig({ historyEnabled: true, historyServerUrl: baseUrl, historyApiKey: token, historyProvider: provider, historyTimeoutMs: 15000 }, {}),
+    config: normalizeHistoryConfig({ historyEnabled: true, historyDuration: 'P31D', historyServerUrl: baseUrl, historyApiKey: token, historyProvider: provider, historyTimeoutMs: 15000 }, {}),
     authHeaders: authHeadersFor(token)
   };
 }
@@ -95,12 +95,15 @@ async function askTicked({ app, config, client, question }) {
   };
 }
 
-/** Lookups: the model asks for what it needs, a round at a time. */
-async function askLookingUp({ source, config, client, question, fetchImpl }) {
-  const counted = counting(client);
+/**
+ * Lookups: the model asks for what it needs, a round at a time. `clientFor`
+ * gives a client whose requests end with the signal, as the plugin's own do.
+ */
+async function askLookingUp({ source, config, clientFor, question, fetchImpl }) {
   const started = Date.now();
   const record = { lookups: [], attempts: [] };
   const clock = answerClock(config.requestTimeoutMs);
+  const counted = counting(clientFor(clock.signal));
   const { problem, answer } = await askWithLookups(
     { prompt: question, source, clock },
     config,
