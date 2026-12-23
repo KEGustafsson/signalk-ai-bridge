@@ -134,20 +134,42 @@ describe('lookups in the plugin', () => {
   it('uses the ticked paths, and says why, when lookups cannot be done', async () => {
     const cases = [
       [model([{ content: 'ok 1' }], [{ ...GEMMA, capabilities: ['completion'] }]), {}, /cannot call tools/],
-      [model([Object.assign(new Error('"gemma4" does not support tools'), { status_code: 400 }), { content: 'ok 1' }], []), {}, /cannot call tools/],
+      [model([{ content: 'ok 1' }], []), {}, /was not found in Ollama's model list/],
+      // An older Ollama does not list what a model can do, and this one does not tell it when asked either.
+      [model([{ content: 'ok 1' }], [{ name: GEMMA.name, details: GEMMA.details }]), {}, /does not say whether gemma4:e2b-it-qat can call tools/],
       [model([{ content: 'ok 1' }]), { advanced: { numCtx: 2048 } }, /context window is 2048 tokens/]
     ];
     for (const [client, options, why] of cases) {
       const result = await ask(plugin(client, { options }), 'How fast?');
       assert.equal(result.response && result.response.answer, 'ok 1', JSON.stringify(result));
       assert.match(result.lookupsNotUsed, why);
-      assert.equal(client.sent.at(-1).tools, undefined);
+      // Nothing went to the model on the way there.
+      assert.equal(client.sent.length, 1);
+      assert.equal(client.sent[0].tools, undefined);
+      assert.equal(result.lookups, undefined);
       assert.ok('navigation.speedOverGround' in result.context.selectedData);
     }
     const request = plugin(cases[0][0]);
     const { lookups } = (await request('/ai/status')).body;
     assert.equal(lookups.enabled, true);
     assert.match(lookups.problem, /cannot call tools/);
+  });
+
+  it('asks an Ollama that does not list what a model can do about that model', async () => {
+    const asked = [];
+    const fetchImpl = async (url, init) => {
+      asked.push([url.replace(/^.*(?=\/api)/, ''), JSON.parse(init.body)]);
+      return new Response(JSON.stringify({ capabilities: ['completion', 'tools', 'thinking'] }));
+    };
+    const client = model([{ content: '12.94 V' }], [{ name: GEMMA.name, details: GEMMA.details }]);
+    const request = plugin(client, { fetchImpl });
+    for (let times = 0; times < 2; times += 1) {
+      const result = await ask(request, 'House battery voltage?');
+      assert.equal(result.lookupsNotUsed, undefined);
+      assert.ok(client.sent[times].tools);
+      assert.equal(client.sent[times].think, false);
+    }
+    assert.deepEqual(asked, [['/api/show', { model: GEMMA.name }]]);
   });
 
   it('tries again smaller when the GPU is out of memory', async () => {
@@ -185,26 +207,36 @@ describe('lookups in the plugin', () => {
     assert.ok(slow.sent.length < 4, `${slow.sent.length} rounds`);
   });
 
-  it('ends a history server that does not answer when the wait is over', async () => {
-    let asked = 0;
-    const fetchImpl = (url, { signal }) => {
-      asked += 1;
-      return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
-    };
-    const client = model([call('get_history', { path: 'electrical.batteries.house' }), { content: 'Down.' }]);
-    // No limit of its own on history, and a caller that cannot hang up.
-    const request = plugin(client, { fetchImpl, answers: { requestTimeoutMs: 80 }, options: { history: { historyTimeoutMs: 0 } } });
-    // Stands in for the open connection: the limit alone does not keep the process going.
-    const open = setTimeout(() => {}, 5000);
-    const started = Date.now();
-    const result = await ask(request, 'Battery trend?').finally(() => clearTimeout(open));
-    assert.ok(Date.now() - started < 2000);
-    assert.equal(result.error.code, 'timeout');
-    // The group has two paths; the second is not asked for any more.
-    assert.equal(asked, 1);
-    assert.equal(client.sent.length, 1);
-    // What was looked up by then is still told.
-    assert.deepEqual(result.lookups.map(({ name }) => name), ['search_paths', 'get_history']);
+  it('ends a history server that does not answer, or stops halfway, when the wait is over', async () => {
+    const silent = ({ signal }) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+    // As fetch does it: the abort ends the body too.
+    const halfway = async ({ signal }) =>
+      new Response(new ReadableStream({
+        start(body) {
+          body.enqueue(new TextEncoder().encode('{"values":['));
+          signal.addEventListener('abort', () => body.error(signal.reason));
+        }
+      }));
+    for (const reply of [silent, halfway]) {
+      let asked = 0;
+      const fetchImpl = (_url, init) => {
+        asked += 1;
+        return reply(init);
+      };
+      const client = model([call('get_history', { path: 'electrical.batteries.house' }), { content: 'Down.' }]);
+      // No limit of its own on history, and a caller that cannot hang up.
+      const request = plugin(client, { fetchImpl, answers: { requestTimeoutMs: 80 }, options: { history: { historyTimeoutMs: 0 } } });
+      // Stands in for the open connection: the limit alone does not keep the process going.
+      const asking = ask(request, 'Battery trend?');
+      let open;
+      const result = await Promise.race([asking, new Promise((resolve) => (open = setTimeout(resolve, 2000, 'still waiting')))]).finally(() => clearTimeout(open));
+      assert.equal(result.error && result.error.code, 'timeout', String(result));
+      // The group has two paths; the second is not asked for any more.
+      assert.equal(asked, 1);
+      assert.equal(client.sent.length, 1);
+      // What was looked up by then is still told.
+      assert.deepEqual(result.lookups.map(({ name }) => name), ['search_paths', 'get_history']);
+    }
   });
 
   it('has one clock, which starts once the model is settled on the GPU', async () => {
@@ -234,12 +266,33 @@ describe('lookups in the plugin', () => {
     assert.equal(retried.response.answer, '12.94 V');
     assert.deepEqual(retried.lookups.map(({ name, earlier }) => [name, earlier]), [['search_paths', true], ['list_alarms', true], ['search_paths', undefined]]);
 
-    // Too small a window to try again: from the ticked paths, but not as if nothing had been looked up.
-    const small = model([call('list_alarms'), memory, { content: '6.2 knots' }]);
-    const ticked = await ask(plugin(small, { options: { advanced: { numCtx: 4096 } } }), 'How fast?');
-    assert.equal(ticked.response.answer, '6.2 knots');
-    assert.match(ticked.lookupsNotUsed, /context window/);
-    assert.deepEqual(ticked.lookups.map(({ name }) => name), ['search_paths', 'list_alarms']);
+    // No room for lookups in less than this: smaller batches, then an error, never the ticked paths halfway.
+    const small = model([call('list_alarms'), memory]);
+    const failed = await ask(plugin(small, { options: { advanced: { numCtx: 4096, numBatch: 128 } } }), 'How fast?');
+    assert.match(failed.error.message, /ran out of memory even after retrying smaller \(context window 4096, .*switch off "Let the model look up readings"/);
+    assert.ok(small.sent.length > 2);
+    assert.ok(small.sent.every(({ tools, options }) => tools && options.num_ctx === 4096));
+    assert.deepEqual(failed.lookups.slice(0, 3).map(({ name, earlier }) => [name, earlier]), [['search_paths', true], ['list_alarms', true], ['search_paths', true]]);
+  });
+
+  it('shows how a history lookup went where the last history read is shown', async () => {
+    const path = 'electrical.batteries.house.voltage';
+    let reply = () => new Response(JSON.stringify({ values: [{ path, method: 'average' }], data: [[at(), 13.4], [at(), 12.9]] }));
+    const request = plugin(model([call('get_history', { path }), { content: 'Down 0.5 V.' }, call('get_history', { path }), { content: 'Not available.' }]), {
+      fetchImpl: async () => reply(),
+      options: { history: { historyEnabled: true } }
+    });
+    const told = async () => {
+      const { lastHistoryFetch } = await ask(request, 'Battery trend?');
+      assert.deepEqual((await request('/ai/status')).body.history.lastFetch, lastHistoryFetch);
+      return lastHistoryFetch;
+    };
+    const read = await told();
+    assert.deepEqual([read.ok, read.seriesCount, read.requestedPaths], [true, 1, [path]]);
+    reply = () => new Response('', { status: 404 });
+    const missing = await told();
+    assert.equal(missing.ok, false);
+    assert.equal(typeof missing.message, 'string');
   });
 
   it("reads another server's history only once the operator has let it into answers", async () => {

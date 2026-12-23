@@ -678,15 +678,8 @@ export default function AppPanel(props: AppPanelProps) {
       // trusted as the final rendering.
       setToolResult(result);
       setStreamingAnswer('');
-      if (result.type === 'ask-vessel-ai-result' && result.context?.history) {
-        const history = result.context.history;
-        setLastHistoryFetch({
-          at: new Date().toISOString(),
-          ok: typeof history.message !== 'string',
-          requestedPaths: history.requestedPaths,
-          seriesCount: history.series ? Object.keys(history.series).length : 0,
-          message: history.message
-        });
+      if (result.lastHistoryFetch) {
+        setLastHistoryFetch(result.lastHistoryFetch);
       }
       setAiRequestLog((previous) =>
         previous.map((entry) =>
@@ -1205,7 +1198,7 @@ export default function AppPanel(props: AppPanelProps) {
             <p style={{ margin: '0.5rem 0 0 0', color: '#475569' }}>
               {backendStatus.lookups.readsHistory === false
                 ? 'Lookups are on, but this history is on another server: the model may only read it when Include recent history is on.'
-                : 'Lookups are on: the model reads the history of any path when a question needs it, whatever is chosen here.'}
+                : 'Lookups are on: when a question needs it, the model reads the history of any current reading, whatever is chosen here.'}
             </p>
           ) : null}
 

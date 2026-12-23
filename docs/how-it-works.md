@@ -130,8 +130,12 @@ another address than this Signal K server and the history server in the settings
 This server is asked for history and for Watchkeeper's findings with the login of
 whoever asks the question, so nobody gets to see more than they could anyway. A
 history server elsewhere is asked with its key from the settings, whoever asks, so
-lookups read it only while **Include recent history** is on. Then they can read
-any path in it, not only the chosen history paths.
+lookups read it only while **Include recent history** is on. Then they are not
+limited to the chosen history paths.
+
+`get_history` works for the readings the boat has now. A path that is only in the
+history, such as that of a sensor since removed, cannot be asked for, and the
+model may get a similar reading instead; the result names the one it read.
 
 The first search is made for the model, with the question's own words, so a
 simple question is answered in one round. After that it can look things up in at
@@ -157,8 +161,11 @@ better. You can run the [trial](https://github.com/KEGustafsson/signalk-ai-bridg
 on your own boat.
 
 **When it cannot be done.** The ticked paths are sent as usual, and the panel says
-why, when the model server is TensorRT-LLM or NIM, the model cannot call tools,
-or the context window is under 4096 tokens.
+why, when the model server is TensorRT-LLM or NIM, the model cannot call tools
+(or Ollama is too old to say whether it can), or the context window is under 4096
+tokens. This is settled before anything is sent. If the GPU runs out of memory
+halfway, the question is tried again with a smaller context window, but not under
+those 4096 tokens: then it ends with an error that says what to lower.
 
 **Units** are friendlier than in the table below: pressures are in bar or hPa, volumes in
 litres, and ratios in per cent.

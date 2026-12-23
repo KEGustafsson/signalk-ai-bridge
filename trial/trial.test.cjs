@@ -364,7 +364,8 @@ function player(replies) {
 const call = (name, args) => ({ tool_calls: [{ function: { name, arguments: args } }] });
 
 describe('trial: the lookup loop', () => {
-  const config = normalizeAiConfig({}, {});
+  // An address of its own: a model list is remembered by address for a while.
+  const config = normalizeAiConfig({ baseUrl: 'http://ollama.test:11434' }, {});
   // The model list is not read from whatever Ollama this computer has.
   const listing = async () => new Response(JSON.stringify({ models: [{ name: 'gemma4:e2b-it-qat', capabilities: ['completion', 'tools'] }] }));
   const ask = (client, question = 'House battery voltage?') => askLookingUp({ source: sourceOf(), config, client, question, fetchImpl: listing });

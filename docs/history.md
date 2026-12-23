@@ -13,12 +13,12 @@ read the server's
 in the same prompt as the live snapshot, under a `history` key.
 
 With **Answers → Let the model look up readings** on, none of this has to be set
-up beyond the provider: the model reads the history of any path when a question
-needs it, whether or not **Include recent history** is on. The exception is
-history on another server (**History server address**): that is read with the key
-in the settings, whoever asks, so it takes **Include recent history** too. The
-server, key, provider and timeout below apply to lookups as well. See
-[Lookups](how-it-works.md#lookups).
+up beyond the provider: when a question needs it, the model reads the history of
+any reading the boat has now, whether or not **Include recent history** is on.
+The exception is history on another server (**History server address**): that is
+read with the key in the settings, whoever asks, so it takes **Include recent
+history** too. The server, key, provider and timeout below apply to lookups as
+well. See [Lookups](how-it-works.md#lookups).
 
 ## What you need
 

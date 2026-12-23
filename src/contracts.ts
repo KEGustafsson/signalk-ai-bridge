@@ -1,6 +1,7 @@
 import type {
   AiChatMessage,
   AiBridgeResponse,
+  AiHistoryFetchStatus,
   AiLookup,
   AiRequestContext,
   ApiError
@@ -14,10 +15,12 @@ export interface AskVesselAiResult {
   readonly context?: AiRequestContext;
   readonly requestMessages?: readonly AiChatMessage[];
   readonly response: AiBridgeResponse;
-  /** All that was looked up, also when the answer is from the ticked paths in the end. */
+  /** What was looked up, when the answer was made that way. */
   readonly lookups?: readonly AiLookup[];
   /** Why the ticked paths were used although lookups are on. */
   readonly lookupsNotUsed?: string;
+  /** How the last history read went, also one made before this question. */
+  readonly lastHistoryFetch?: AiHistoryFetchStatus;
 }
 
 export interface ToolErrorResult {
@@ -25,6 +28,7 @@ export interface ToolErrorResult {
   readonly error: ApiError;
   /** What was looked up before it failed. */
   readonly lookups?: readonly AiLookup[];
+  readonly lastHistoryFetch?: AiHistoryFetchStatus;
 }
 
 export type ToolResult = AskVesselAiResult | ToolErrorResult;
