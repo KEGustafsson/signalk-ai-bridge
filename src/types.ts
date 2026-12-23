@@ -54,7 +54,7 @@ export interface AiBridgeResponse {
 }
 
 export interface AiChatMessage {
-  readonly role: 'system' | 'user' | 'assistant' | 'tool';
+  readonly role: 'system' | 'user' | 'assistant';
   readonly content: string;
 }
 

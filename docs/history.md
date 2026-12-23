@@ -128,7 +128,9 @@ reverse proxy (nginx on 80 in front of `ListenStream=3000`) has the session
 sent to that proxy, which hands it to this server. If something else answers
 on that port, set `historyServerUrl` to the socket's own port and give it a
 `historyApiKey` (a token issued by this server): only the advertised port is
-sent the operator's session.
+sent the operator's session. See to this before switching on lookups as well:
+they read history with the login of whoever asks even where no exact path is
+ticked or chosen, which without them means that history is not read.
 
 A `historyServerUrl` (or `SIGNALK_AI_BRIDGE_HISTORY_URL`) with a user name or
 password in it (`http://user:password@host`), one that is not a valid http or

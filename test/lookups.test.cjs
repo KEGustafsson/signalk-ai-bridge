@@ -96,7 +96,10 @@ describe('lookups in the plugin', () => {
     assert.match(result.lookups[1].result, /tanks\.fuel\.main\.currentLevel: 41%/);
     assert.equal(result.lookupsNotUsed, undefined);
     // What was sent is shown whole: the request to look, and what came back.
-    assert.deepEqual(result.requestMessages.map(({ role }) => role), ['system', 'user', 'assistant', 'tool']);
+    // In the roles a panel loaded before an update knows, too.
+    assert.deepEqual(result.requestMessages.map(({ role }) => role), ['system', 'user', 'assistant', 'user']);
+    assert.match(result.requestMessages[2].content, /^\[looks up: /);
+    assert.match(result.requestMessages[3].content, /^\[found by [a-z_]+\]\n/);
     assert.match(result.requestMessages[2].content, /looks up: read_values/);
     // Both rounds are counted; the answer's own length is told apart.
     assert.deepEqual(result.response.usage, { promptTokens: 200, completionTokens: 20, totalTokens: 220, answerTokens: 10 });
@@ -308,11 +311,11 @@ describe('lookups in the plugin', () => {
     const roles = ({ requestMessages }) => requestMessages.map(({ role }) => role);
     const failed = await ask(plugin(model([call('list_alarms'), new Error('connection reset')])), 'How fast?');
     assert.equal(failed.type, 'error');
-    assert.deepEqual(roles(failed), ['system', 'user', 'assistant', 'tool']);
+    assert.deepEqual(roles(failed), ['system', 'user', 'assistant', 'user']);
     assert.match(failed.requestMessages[1].content, /60\.1/);
     const retried = await ask(plugin(model([call('list_alarms'), memory, { content: '6.2 knots' }])), 'How fast?');
     assert.equal(retried.response.answer, '6.2 knots');
-    assert.deepEqual(roles(retried), ['system', 'user', 'assistant', 'tool', 'system', 'user']);
+    assert.deepEqual(roles(retried), ['system', 'user', 'assistant', 'user', 'system', 'user']);
   });
 
   it('looks nothing more up once the plugin has stopped', async () => {
@@ -505,6 +508,33 @@ describe('lookups in the plugin', () => {
     assert.deepEqual([status, body.type, body.error.code], [503, 'error', 'disabled']);
     assert.deepEqual(body.lookups.map(({ name }) => name), ['search_paths']);
     assert.deepEqual(body.requestMessages.map(({ role }) => role), ['system', 'user']);
+  });
+
+  it('ends the model request of a client that hangs up with lookups off too', async () => {
+    for (const [route, body] of [['/ai/query', { prompt: 'How fast?' }], ['/bridge/execute', { toolId: 'ask-vessel-ai', prompt: 'How fast?' }], ['/bridge/stream', { toolId: 'ask-vessel-ai', prompt: 'How fast?' }]]) {
+      for (const when of ['before', 'during']) {
+        const listeners = new Set();
+        const hangUp = () => listeners.forEach((onClose) => onClose());
+        let sent = 0;
+        let ended = 0;
+        const fetchImpl = async (url, { signal } = {}) => {
+          if (String(url).endsWith('/api/tags')) return new Response(JSON.stringify({ models: [GEMMA] }));
+          if (String(url).includes('/history/')) {
+            hangUp();
+            return new Response('', { status: 404 });
+          }
+          sent += 1;
+          return new Promise((_resolve, reject) => {
+            signal.addEventListener('abort', () => { ended += 1; reject(signal.reason); });
+            setImmediate(hangUp);
+          });
+        };
+        // The history is read first, so a client can be gone before the model is asked.
+        const request = plugin({ models: [GEMMA] }, { fetchImpl, answers: { lookups: false }, options: { history: { historyEnabled: when === 'before' } } });
+        await request(route, body, {}, undefined, { on: (event, listener) => event === 'close' && listeners.add(listener), off: (_event, listener) => listeners.delete(listener) });
+        assert.deepEqual([sent, ended], when === 'before' ? [0, 0] : [1, 1], `${route}, ${when}`);
+      }
+    }
   });
 
   it('ends a model server that stops halfway through an error when the wait is over', async () => {

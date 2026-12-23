@@ -32,7 +32,7 @@ function isApiError(value: unknown): value is ApiError {
 function isAiChatMessage(value: unknown): value is AiChatMessage {
   return (
     isObjectRecord(value) &&
-    (value.role === 'system' || value.role === 'user' || value.role === 'assistant' || value.role === 'tool') &&
+    (value.role === 'system' || value.role === 'user' || value.role === 'assistant') &&
     typeof value.content === 'string'
   );
 }

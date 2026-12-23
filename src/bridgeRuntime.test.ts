@@ -180,7 +180,7 @@ describe('streamBridgeRequest', () => {
       bridgeFetch: async () =>
         ndjsonResponse([
           '{"type":"token","text":"Let me see."}\n{"type":"lookup","text":"fuel level"}\n{"type":"token","text":"41 %"}\n',
-          '{"type":"ask-vessel-ai-result","prompt":"Fuel?","requestMessages":[{"role":"tool","content":"fuel: 41 %"}],' +
+          '{"type":"ask-vessel-ai-result","prompt":"Fuel?","requestMessages":[{"role":"user","content":"[found by search_paths]\\nfuel: 41 %"}],' +
             '"lookups":[{"name":"search_paths","about":"fuel level","result":"fuel: 41 %"}],"response":{"answer":"41 %"}}\n'
         ])
     };
