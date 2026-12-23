@@ -2,7 +2,7 @@ import React from 'react';
 import { streamBridgeRequest } from './bridgeRuntime.js';
 import type { AskVesselAiResult, ToolResult } from './contracts.js';
 import type { AppPanelProps } from './panelTypes.js';
-import type { AcceleratorStatus, AiChatMessage, AiHistoryFetchStatus, AiHistoryStatus, AiLookupStatus } from './types.js';
+import type { AcceleratorStatus, AiChatMessage, AiHistoryFetchStatus, AiHistoryStatus, AiLookup, AiLookupStatus } from './types.js';
 import { pickerFromBrowse, retickedFromChange, statusKeepingNewerLists, withSelectionLists, withUnlistedSelection } from './pathSelection.js';
 
 interface AiInput {
@@ -479,6 +479,28 @@ function createPromptPreview(value: string): string {
 
 function getAskAiRequestText(result: AskVesselAiResult, fallbackPrompt: string): string {
   return formatAiRequestMessages(result.requestMessages, result.prompt || fallbackPrompt);
+}
+
+/** Everything the model looked up, and so may have been sent, with what each lookup found. */
+function LookupList({ lookups }: { readonly lookups?: readonly AiLookup[] }) {
+  if (!lookups || lookups.length === 0) return null;
+  return (
+    <details>
+      <summary>What was looked up ({lookups.length})</summary>
+      <ol style={{ margin: '0.5rem 0 0 0', paddingLeft: '1.4rem' }}>
+        {lookups.map((lookup, index) => (
+          <li key={index} style={{ overflowWrap: 'anywhere' }}>
+            {lookup.about}
+            {lookup.automatic ? ' (first search, with your own words)' : ''}
+            {lookup.earlier ? ' (in an earlier attempt, which failed)' : ''}
+            <pre style={{ margin: '0.25rem 0 0.5rem 0', whiteSpace: 'pre-wrap', fontSize: '0.85rem', color: '#475569' }}>
+              {lookup.result}
+            </pre>
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
 }
 
 async function runTool(
@@ -1181,7 +1203,9 @@ export default function AppPanel(props: AppPanelProps) {
           )}
           {backendStatus?.lookups?.enabled && !backendStatus.lookups.problem ? (
             <p style={{ margin: '0.5rem 0 0 0', color: '#475569' }}>
-              Lookups are on: the model reads the history of any path when a question needs it, whatever is chosen here.
+              {backendStatus.lookups.readsHistory === false
+                ? 'Lookups are on, but this history is on another server: the model may only read it when Include recent history is on.'
+                : 'Lookups are on: the model reads the history of any path when a question needs it, whatever is chosen here.'}
             </p>
           ) : null}
 
@@ -1468,22 +1492,7 @@ export default function AppPanel(props: AppPanelProps) {
                 Answered from the ticked paths, not by looking readings up: {toolResult.lookupsNotUsed}.
               </p>
             ) : null}
-            {toolResult.lookups ? (
-              <details>
-                <summary>What was looked up ({toolResult.lookups.length})</summary>
-                <ol style={{ margin: '0.5rem 0 0 0', paddingLeft: '1.4rem' }}>
-                  {toolResult.lookups.map((lookup, index) => (
-                    <li key={index} style={{ overflowWrap: 'anywhere' }}>
-                      {lookup.about}
-                      {lookup.automatic ? ' (first search, with your own words)' : ''}
-                      <pre style={{ margin: '0.25rem 0 0.5rem 0', whiteSpace: 'pre-wrap', fontSize: '0.85rem', color: '#475569' }}>
-                        {lookup.result}
-                      </pre>
-                    </li>
-                  ))}
-                </ol>
-              </details>
-            ) : null}
+            <LookupList lookups={toolResult.lookups} />
             <p style={{ margin: 0, color: '#475569' }}>
               Model: {toolResult.response.model}
               <br />
@@ -1538,7 +1547,10 @@ export default function AppPanel(props: AppPanelProps) {
             ) : null}
           </div>
         ) : toolResult?.type === 'error' ? (
-          <p style={{ margin: 0, color: '#b91c1c' }}>{toolResult.error.message}</p>
+          <div style={{ display: 'grid', gap: '0.75rem' }}>
+            <p style={{ margin: 0, color: '#b91c1c' }}>{toolResult.error.message}</p>
+            <LookupList lookups={toolResult.lookups} />
+          </div>
         ) : (
           <p style={{ margin: 0 }}>Ask AI to view the model response here.</p>
         )}

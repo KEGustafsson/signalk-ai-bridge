@@ -365,7 +365,9 @@ const call = (name, args) => ({ tool_calls: [{ function: { name, arguments: args
 
 describe('trial: the lookup loop', () => {
   const config = normalizeAiConfig({}, {});
-  const ask = (client, question = 'House battery voltage?') => askLookingUp({ source: sourceOf(), config, client, question });
+  // The model list is not read from whatever Ollama this computer has.
+  const listing = async () => new Response(JSON.stringify({ models: [{ name: 'gemma4:e2b-it-qat', capabilities: ['completion', 'tools'] }] }));
+  const ask = (client, question = 'House battery voltage?') => askLookingUp({ source: sourceOf(), config, client, question, fetchImpl: listing });
 
   it('hands the result back and returns the answer', async () => {
     const client = player([call('search_paths', { words: 'house battery voltage' }), { content: '12.94 V' }]);

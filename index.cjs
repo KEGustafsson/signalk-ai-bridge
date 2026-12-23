@@ -22,6 +22,7 @@ const {
   resolveWindow
 } = require('./lib/history-service.cjs');
 const { describeLookups } = require('./lib/lookup-chat.cjs');
+const { mayReadHistory } = require('./lib/lookups.cjs');
 const { SETTING_LABELS, migrateSettings, readSettings, settingsSchema, settingsUiSchema } = require('./lib/settings.cjs');
 
 // A selection is prompt material: every path is prompt-eval work on the GPU,
@@ -236,7 +237,12 @@ module.exports = function createPlugin(app, dependencies = {}) {
         gpuAutoTune: config.gpuAutoTune,
         aiDataPaths: config.aiDataPaths,
         // Only asked of a server that answers: a dead one would be waited for twice.
-        lookups: availability.backendReachable ? await describeLookups(config, dependencies) : { enabled: config.lookups },
+        lookups: config.lookups
+          ? {
+              ...(availability.backendReachable ? await describeLookups(config, dependencies) : { enabled: true }),
+              readsHistory: mayReadHistory(app, config)
+            }
+          : { enabled: false },
         history: describeHistory(config),
         signalKSelfId: typeof app.selfId === 'string' ? app.selfId : undefined,
         aiAvailable: availability.available,

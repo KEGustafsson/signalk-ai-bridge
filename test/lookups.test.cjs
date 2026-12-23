@@ -185,6 +185,67 @@ describe('lookups in the plugin', () => {
     assert.ok(slow.sent.length < 4, `${slow.sent.length} rounds`);
   });
 
+  it('ends a history server that does not answer when the wait is over', async () => {
+    let asked = 0;
+    const fetchImpl = (url, { signal }) => {
+      asked += 1;
+      return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+    };
+    const client = model([call('get_history', { path: 'electrical.batteries.house' }), { content: 'Down.' }]);
+    // No limit of its own on history, and a caller that cannot hang up.
+    const request = plugin(client, { fetchImpl, answers: { requestTimeoutMs: 80 }, options: { history: { historyTimeoutMs: 0 } } });
+    // Stands in for the open connection: the limit alone does not keep the process going.
+    const open = setTimeout(() => {}, 5000);
+    const started = Date.now();
+    const result = await ask(request, 'Battery trend?').finally(() => clearTimeout(open));
+    assert.ok(Date.now() - started < 2000);
+    assert.equal(result.error.code, 'timeout');
+    // The group has two paths; the second is not asked for any more.
+    assert.equal(asked, 1);
+    assert.equal(client.sent.length, 1);
+    // What was looked up by then is still told.
+    assert.deepEqual(result.lookups.map(({ name }) => name), ['search_paths', 'get_history']);
+  });
+
+  it('keeps what an attempt that failed had looked up', async () => {
+    const memory = new Error('CUDA error: out of memory');
+    const again = model([call('list_alarms'), memory, { content: '12.94 V' }]);
+    const retried = await ask(plugin(again), 'House battery voltage?');
+    assert.equal(retried.response.answer, '12.94 V');
+    assert.deepEqual(retried.lookups.map(({ name, earlier }) => [name, earlier]), [['search_paths', true], ['list_alarms', true], ['search_paths', undefined]]);
+
+    // Too small a window to try again: from the ticked paths, but not as if nothing had been looked up.
+    const small = model([call('list_alarms'), memory, { content: '6.2 knots' }]);
+    const ticked = await ask(plugin(small, { options: { advanced: { numCtx: 4096 } } }), 'How fast?');
+    assert.equal(ticked.response.answer, '6.2 knots');
+    assert.match(ticked.lookupsNotUsed, /context window/);
+    assert.deepEqual(ticked.lookups.map(({ name }) => name), ['search_paths', 'list_alarms']);
+  });
+
+  it("reads another server's history only once the operator has let it into answers", async () => {
+    const elsewhere = { historyServerUrl: 'https://nas.local:3443', historyApiKey: 'key' };
+    const asked = [];
+    const fetchImpl = async (url, init) => {
+      if (String(url).includes('/history/')) asked.push(new Headers(init.headers).get('authorization'));
+      return new Response(JSON.stringify({ values: [{ path: 'electrical.batteries.house.voltage', method: 'average' }], data: [[at(), 13.4], [at(), 12.9]] }));
+    };
+    const look = async (history) => {
+      const request = plugin(model([call('get_history', { path: 'electrical.batteries.house.voltage' }), { content: 'Down 0.5 V.' }]), { fetchImpl, options: { history } });
+      const { lookups } = await ask(request, 'Battery trend?');
+      return [lookups[1].result, (await request('/ai/status')).body.lookups.readsHistory];
+    };
+    const [refused, reads] = await look(elsewhere);
+    assert.match(refused, /on another server, which lookups read only while "Include recent history" is on/);
+    assert.equal(reads, false);
+    assert.deepEqual(asked, []);
+    const [told, readsNow] = await look({ ...elsewhere, historyEnabled: true });
+    assert.match(told, /last 12\.9 V/);
+    assert.equal(readsNow, true);
+    assert.deepEqual(asked, ['Bearer key']);
+    // This server is asked as whoever asks, so it needs no such word.
+    assert.equal((await look({}))[1], true);
+  });
+
   it('refuses an empty question, and one asked while the plugin is off', async () => {
     const client = model([{ content: '1' }]);
     assert.equal((await ask(plugin(client), '  ')).error.code, 'validation-failed');

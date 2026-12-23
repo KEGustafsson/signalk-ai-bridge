@@ -127,13 +127,19 @@ active alarms and an outline of what the boat has, and asks for the rest:
 
 They only read. None of them can change anything on the boat, and none reaches
 another address than this Signal K server and the history server in the settings.
-History and Watchkeeper are asked with the login of whoever asks the question.
+This server is asked for history and for Watchkeeper's findings with the login of
+whoever asks the question, so nobody gets to see more than they could anyway. A
+history server elsewhere is asked with its key from the settings, whoever asks, so
+lookups read it only while **Include recent history** is on. Then they can read
+any path in it, not only the chosen history paths.
 
 The first search is made for the model, with the question's own words, so a
 simple question is answered in one round. After that it can look things up in at
 most four rounds before it has to answer, and what comes back is kept inside the
 context window. **What was looked up** under the answer shows every lookup and
 what it found: if an answer looks odd, that is where to see what it is based on.
+It also has what an attempt that failed had looked up, as that may have gone to
+the model server too.
 
 Search takes English words, because Signal K's paths are in English.
 

@@ -14,7 +14,7 @@ export interface AskVesselAiResult {
   readonly context?: AiRequestContext;
   readonly requestMessages?: readonly AiChatMessage[];
   readonly response: AiBridgeResponse;
-  /** What was looked up, when the answer was made that way. */
+  /** All that was looked up, also when the answer is from the ticked paths in the end. */
   readonly lookups?: readonly AiLookup[];
   /** Why the ticked paths were used although lookups are on. */
   readonly lookupsNotUsed?: string;
@@ -23,6 +23,8 @@ export interface AskVesselAiResult {
 export interface ToolErrorResult {
   readonly type: 'error';
   readonly error: ApiError;
+  /** What was looked up before it failed. */
+  readonly lookups?: readonly AiLookup[];
 }
 
 export type ToolResult = AskVesselAiResult | ToolErrorResult;

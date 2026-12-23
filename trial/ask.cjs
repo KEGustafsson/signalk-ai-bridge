@@ -56,7 +56,8 @@ function authHeadersFor(token) {
 function historyAt({ baseUrl, token = '', provider = '' }) {
   return {
     app: {},
-    config: normalizeHistoryConfig({ historyServerUrl: baseUrl, historyApiKey: token, historyProvider: provider, historyTimeoutMs: 15000 }, {}),
+    // Given for the trial, so it may be read wherever it is.
+    config: normalizeHistoryConfig({ historyEnabled: true, historyServerUrl: baseUrl, historyApiKey: token, historyProvider: provider, historyTimeoutMs: 15000 }, {}),
     authHeaders: authHeadersFor(token)
   };
 }
@@ -95,15 +96,15 @@ async function askTicked({ app, config, client, question }) {
 }
 
 /** Lookups: the model asks for what it needs, a round at a time. */
-async function askLookingUp({ source, config, client, question }) {
+async function askLookingUp({ source, config, client, question, fetchImpl }) {
   const counted = counting(client);
   const started = Date.now();
-  const { answer, lookups, performance } = await askWithLookups({ prompt: question, source }, config, { ollamaClient: counted.client });
+  const { answer, lookups, performance } = await askWithLookups({ prompt: question, source }, config, { ollamaClient: counted.client, ...(fetchImpl ? { fetchImpl } : {}) });
   return {
     answer,
     seconds: seconds(Date.now() - started),
     rounds: performance.rounds,
-    lookups: lookups.filter((call) => !call.automatic),
+    lookups: lookups.filter((call) => !call.automatic && !call.earlier),
     ...counted.tally
   };
 }
