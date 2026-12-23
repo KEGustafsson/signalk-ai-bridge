@@ -361,6 +361,30 @@ describe('lookups in the plugin', () => {
     assert.deepEqual([asked, client.sent], [[], []]);
   });
 
+  it('counts the preparing in the wait', async () => {
+    const client = model([{ content: 'Never.' }], [{ name: GEMMA.name, details: GEMMA.details }]);
+    // Ollama does not get round to saying what the model can do.
+    const request = plugin(client, { answers: { requestTimeoutMs: 80 }, fetchImpl: () => new Promise(() => {}) });
+    let open;
+    const result = await Promise.race([ask(request, 'How fast?'), new Promise((resolve) => (open = setTimeout(resolve, 2000, 'still waiting')))]).finally(() => clearTimeout(open));
+    assert.equal(result.error && result.error.code, 'timeout', String(result));
+    assert.equal(client.sent.length, 0);
+  });
+
+  it('keeps what the model says and asks for inside the context window', async () => {
+    const long = 'speed '.repeat(5000);
+    for (const reply of [call('search_paths', { words: long }), { ...call('list_alarms'), content: long }]) {
+      const client = model([reply, { content: '6.2 knots' }]);
+      const result = await ask(plugin(client), 'How fast?');
+      assert.equal(result.response.answer, '6.2 knots');
+      const [, second] = client.sent;
+      // All of it, at 2.5 characters a token, beside the 2048 kept for the answer.
+      assert.ok(JSON.stringify(second.messages).length / 2.5 < 8192 - 2048, `${JSON.stringify(second.messages).length} characters`);
+      // No room is left, so this round can only answer.
+      assert.equal(second.tools, undefined);
+    }
+  });
+
   it('answers with the settings there are once the whole question is in', async () => {
     const late = () => {
       let send;
