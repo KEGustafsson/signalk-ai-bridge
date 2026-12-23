@@ -132,11 +132,11 @@ it.
 History is read only while **Include recent history** is on, from this Signal K
 server or the one in **History server address**. This server is asked with the
 login of whoever asks the question, so nobody gets to see more than they could
-anyway. That holds for `localhost` on the port this server listens on, which a
-blank address means. Any other address is asked with the **History API key**,
-whoever asks, even if it leads back to this server; lookups then go no further
-back than **How far back**. [Vessel history](history.md) tells the two apart in
-detail. Lookups are not limited to the chosen history paths.
+anyway. That holds for `localhost`, `127.0.0.1` and `[::1]` on the port this server
+listens on; a blank address means the same. Any other address is asked with the
+**History API key**, whoever asks, even if it leads back to this server; lookups
+then go no further back than **How far back**. [Vessel history](history.md) tells
+the two apart in detail. Lookups are not limited to the chosen history paths.
 
 `get_history` works for readings the boat has now, and sums up numbers; of history
 in words, such as the navigation state, it only says that it is there. A path that
