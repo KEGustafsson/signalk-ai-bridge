@@ -1,6 +1,5 @@
 # Development
 
-
 For local development:
 
 ```bash
@@ -80,6 +79,22 @@ when it scores the plugin, so they are asserted by `npm run lint`.
 
 ### Publishing
 
+1. In a pull request, set the version, which also updates `package-lock.json`:
+
+   ```bash
+   npm version <version> --no-git-tag-version
+   ```
+
+   Head the changes in `CHANGELOG.md` with that version. If the panel has changed,
+   retake the App Store picture with `npm run screenshots`; the script says what it
+   needs.
+2. Merge it, and wait for `signalk-plugin-ci` to pass on `main`.
+3. Publish from an up-to-date checkout of `main`. This builds the web UI first:
+
+   ```bash
+   npm ci && npm publish --tag latest
+   ```
+
 The registry scores the **published package**, not this repository, so three
 things about a release matter beyond the code in it:
 
@@ -97,8 +112,8 @@ things about a release matter beyond the code in it:
 - **Make the release `latest`.** The registry tests the version npm's
   `latest` dist-tag points at and marks every other version outdated, so its
   page shows `latest` once it has scanned it. Publish with `--tag latest`
-  (npm 11 refuses a pre-release such as `0.2.0-beta.1` without an explicit
-  `--tag`), or move it afterwards with
+  (npm 11 refuses a pre-release, `-beta.N`, without an explicit `--tag`), or
+  move it afterwards with
   `npm dist-tag add signalk-ai-bridge@<version> latest`. A pre-release on
   `latest` is also what a plain `npm install` and the App Store install.
 - **Keep the suite in the tarball.** The registry runs `npm test` inside the

@@ -290,14 +290,11 @@ ssh <jetson> 'cd ~/.signalk && npm install ~/signalk-ai-bridge-*.tgz'
 Restart Signal K afterwards and the plugin appears in the plugin list. Cloning
 and packing on the Jetson itself works too; only the git-URL install is broken.
 
-(The obvious fix — moving the build to a `prepare` script, which npm *does* run
-for git installs — is not viable yet: npm 10 runs `prepare` even under
-`--ignore-scripts`, and its lifecycle banner on stdout breaks the `JSON.parse`
-of `npm pack --dry-run --json --ignore-scripts` in the official Signal K plugin
-CI's pack check. Upstream says the same thing in that workflow's own comments —
-"npm < 11 runs prepare here despite --ignore-scripts" — so this becomes safe to
-change once the CI matrix is on npm 11. Re-tested against npm 10.9.7: the check
-still fails with `Unexpected token 'v', "vite v6.4."...`.)
+(npm does run a `prepare` script for git installs, so moving the build there would
+fix this. It was not possible while the CI tested on Node 22: npm 10 runs `prepare`
+even under `--ignore-scripts`, and what the build prints then breaks the Signal K
+plugin CI's pack check. npm 11 does not, and the CI has since moved to Node 24 and
+26, so it can be tried again.)
 
 ### What to check once it is running
 
