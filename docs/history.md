@@ -136,9 +136,9 @@ sent the operator's session. That goes for lookups as well.
 A `historyServerUrl` (or `SIGNALK_AI_BRIDGE_HISTORY_URL`) with a user name or
 password in it (`http://user:password@host`), one that is not a valid http or
 https URL, or one with a query or fragment (`?…`, `#…`, which the API path
-would be appended after) is never called: the history context says so without repeating the URL, so
-the password does not reach the panel or the model's prompt. Put a token in
-`historyApiKey` instead.
+would be appended after) is never called: the history context says so without
+repeating the URL, so the password does not reach the panel or the model's
+prompt. Put a token in `historyApiKey` instead.
 
 When no port of this server is known - a configured or advertised port that
 is not a valid port - a blank `historyServerUrl` calls nothing, rather than

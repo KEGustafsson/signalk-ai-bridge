@@ -52,8 +52,9 @@ whether anyone has acknowledged it are all worth the tokens. Every notification
 also loses the UUID, the alert methods and the five `can…` booleans, which
 describe what a notification UI may do with it and answer no question.
 
-The budget follows the context window (**Advanced – GPU and memory → Context window**, `numCtx`). llama.cpp resolves a prompt that will not fit by
-truncating the prompt itself, to whatever `num_predict` leaves it, and says so
+The budget follows the context window (**Advanced – GPU and memory → Context
+window**, `numCtx`). llama.cpp resolves a prompt that will not fit by truncating
+the prompt itself, to whatever `num_predict` leaves it, and says so
 only in the inference server's log — so the plugin sizes its own context to the
 window and leaves out whole paths rather than let the backend cut the prompt
 mid-JSON. When it leaves any out, it says how many in the prompt, so the model
@@ -150,11 +151,13 @@ simple question is answered in one round. After that it can look things up in at
 most four rounds before it has to answer, and what comes back is kept inside the
 context window. An answer that has to start again, because the GPU ran out of
 memory or was tuned again, gets its four rounds anew, within the same wait: what it
-had found is no longer in front of the model. **What was looked up** under the answer shows every lookup and
-what it found: if an answer looks odd, that is where to see what it is based on.
-It also has what an attempt that failed had looked up, as that may have gone to
-the model server too, and **Ask AI History** has all that was sent. Lookups end
-when the plugin is stopped or its settings are saved.
+had found is no longer in front of the model.
+
+**What was looked up** under the answer shows every lookup and what it found: if an
+answer looks odd, that is where to see what it is based on. It also has what an
+attempt that failed had looked up, as that may have gone to the model server too,
+and **Ask AI History** has all that was sent. Lookups end when the plugin is
+stopped or its settings are saved.
 
 Search takes English words, because Signal K's paths are in English.
 
@@ -183,8 +186,8 @@ This is settled before anything is sent. If the GPU runs out of memory halfway,
 the question is tried again with a smaller context window, but not under those
 4096 tokens: then it ends with an error that says what to lower.
 
-**Units** are friendlier than in the table below: pressures are in bar or hPa, volumes in
-litres, and ratios in per cent.
+**Units** are friendlier than in the table below: pressures are in bar or hPa,
+volumes in litres, and ratios in per cent.
 
 ## Units
 
@@ -212,8 +215,9 @@ are explicitly excluded.
 
 Live values and history are converted by the same code, so the two can never
 disagree about which way the boat was pointing. Do not ask for conversions in
-**Answers → Instructions to the model** (`systemPrompt`): the values are already converted, and a prompt that asks for
-them again gets them applied twice — an attitude yaw of 86.5° came back as 495°.
+**Answers → Instructions to the model** (`systemPrompt`): the values are already
+converted, and a prompt that asks for them again gets them applied twice — an
+attitude yaw of 86.5° came back as 495°.
 
 ## Model names
 

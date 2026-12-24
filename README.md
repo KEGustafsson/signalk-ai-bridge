@@ -45,7 +45,8 @@ decision-maker or a replacement for the alarms already on the boat.
 4. Write a question and press **Ask AI**.
 
 Instead of step 3, you can switch on **Let the model look up readings** under
-**Answers** in the settings: see
+**Answers** in the settings. Any reading, the position included, can then go to the
+model server: see
 [Lookups](https://github.com/KEGustafsson/signalk-ai-bridge/blob/main/docs/how-it-works.md#lookups).
 
 ## Running the model with Docker Compose
@@ -115,9 +116,9 @@ The settings form starts with one switch, **Turn on AI Bridge**, and groups the
 rest into four sections. Usually only the switch and **AI model** need
 attention. In the plugin's options each section is a nested object (its key is
 in parentheses), and a setting keeps its long-standing key inside it, for
-example `aiModel.model`. Settings saved by an earlier version are moved into
-the sections on the first start, and shown in the form from the start even
-while the plugin is off.
+example `aiModel.model`. Settings saved by an earlier version are kept: see
+**When you upgrade** in the
+[changelog](https://github.com/KEGustafsson/signalk-ai-bridge/blob/main/CHANGELOG.md).
 
 | Setting | Default | |
 | --- | --- | --- |
@@ -152,9 +153,9 @@ while the plugin is off.
 | Batch size (`numBatch`) | 512 | Lower first after an out-of-memory error; 256 on a Xavier NX |
 | CPU threads (`numThread`) | 0 | 0 lets the runtime choose |
 
-The paths sent to the model when lookups are off are chosen in the panel, not here. Every setting,
-the environment variables that can stand in for them, and a note on upgrading
-from flat settings are in
+The paths sent to the model when lookups are off are chosen in the panel, not
+here. Every setting, the environment variables that can stand in for them, and
+how settings from an earlier version are moved are in
 [docs/settings.md](https://github.com/KEGustafsson/signalk-ai-bridge/blob/main/docs/settings.md).
 
 ## Documentation
@@ -162,7 +163,7 @@ from flat settings are in
 | | |
 | --- | --- |
 | [GPU, Jetson and choosing a model](https://github.com/KEGustafsson/signalk-ai-bridge/blob/main/docs/jetson.md) | Model sizes per board, keeping the model on the GPU, power modes, TensorRT-LLM, testing on a Jetson |
-| [How Ask AI builds its request](https://github.com/KEGustafsson/signalk-ai-bridge/blob/main/docs/how-it-works.md) | Streaming, the prompt budget, units, model names |
+| [How Ask AI builds its request](https://github.com/KEGustafsson/signalk-ai-bridge/blob/main/docs/how-it-works.md) | Streaming, the prompt budget, lookups, units, model names |
 | [Vessel history](https://github.com/KEGustafsson/signalk-ai-bridge/blob/main/docs/history.md) | Sending History API data with a question |
 | [Plugin settings](https://github.com/KEGustafsson/signalk-ai-bridge/blob/main/docs/settings.md) | Every setting, section by section, and the environment variables |
 | [Development](https://github.com/KEGustafsson/signalk-ai-bridge/blob/main/docs/development.md) | Building, previewing without a boat, tests, CI and publishing |

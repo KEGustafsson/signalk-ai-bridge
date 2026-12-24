@@ -5,7 +5,22 @@ All notable changes to `signalk-ai-bridge` are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project uses [semantic versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.0-beta.2]
+
+npm has had only 0.1.0-beta.1 until now. If you come from there, everything under
+0.2.0-beta.1 below is new to you too.
+
+**When you upgrade**
+
+- Your settings and chosen paths are kept. The settings form now has sections, and
+  the stored settings are moved into them on the first start; the server log says
+  which.
+- Which paths the model gets is chosen in the plugin's web app, no longer in the
+  settings form.
+- If you never wrote your own **Instructions to the model**, clear that field once
+  and save. A form saved with 0.1.0-beta.1 stored that version's default, and
+  today's default answers better, about alarms above all.
+- The licence is now EUPL-1.2, and Node.js 20.19 or later is needed.
 
 ### Added
 
@@ -16,237 +31,81 @@ this project uses [semantic versioning](https://semver.org/).
   or the server cannot do it, the ticked paths are used and the panel says why.
   In a trial on a made-up boat with 600 readings it answered 17 of 20 questions
   right, against 8 with everything ticked; with 142 readings, both answered 19.
-- **Path selections can be put in priority order.** The `AI Path Selection`
-  and `History Context` cards list the saved paths with ↑/↓ controls, saved on
-  each move. The prompt budget gives earlier entries the first claim on the
-  context window, but the only order available was the picker's alphabetical
-  one, and every save from the picker re-sorted the list. Saving from the
-  picker now keeps the stored order and adds newly ticked paths at the end.
-  Each move is made on the server (`POST /paths/move`) against the selection
-  as stored and sends no list, so a move cannot overwrite another browser's
-  or an earlier save's change with a stale copy. A history list that reuses
-  the AI selection is not reorderable on its own, so a click cannot freeze it
-  into a fixed list.
-  History series reach the model in the stored order, not the provider's
-  column order. Repeats in an old stored selection are shown once.
-- **Review fixes for path moves**: a move swaps the two entries in the list
-  as stored and leaves the rest alone (it used to rewrite a history list in
-  its normalised form, dropping wildcards, repeats and entries past the cap);
-  a move that changes nothing writes nothing, so it no longer fails with 501
-  on a server that cannot store plugin settings; `delta` must be the number
-  1 or -1; a stale move answers `409` with code `conflict` and the lists as
-  stored, and the card shows them. The panel makes one change to the path
-  lists at a time - Save and the arrows are disabled while a move or a save
-  is in flight, so a save can no longer undo a move - and a status read that
-  was sent before a list change no longer puts the older order back.
-  Follow-ups from the review of those fixes: after a stale move the pickers
-  are re-ticked from the stored selection, so Save cannot put back a path
-  another browser removed; a late status read keeps only the newer order, and
-  one that lands after a later read is ignored, so it cannot bring back an
-  older model or history counters; a save still in flight when the plugin
-  restarts no longer puts the older options back in memory. And from the
-  review of those: a save in flight across a restart is made again on the
-  restart's options, so disk matches memory, and a save queued while the
-  plugin stops writes nothing instead of storing only its own change; and
-  the pickers take only what another browser changed (on every move reply,
-  the default live selection included), keeping unsaved ticks. Then: a redone
-  change with nothing left to do puts the restart's options back on disk; a
-  save the plugin stopped after says it was saved; and after a picker save
-  the picker compares with what the server uses (the defaults, for an empty
-  list), not with what was ticked. A re-save after a second restart starts
-  over on the newest options.
-- **History API fixes** (from the reviews of the pull request):
-  - Overlapping saves of the live and history path selections no longer
-    undo each other: every write to the plugin's options goes through one
-    queue, and a save waiting in it while the plugin stops writes nothing.
-  - **Security:** the operator's session is forwarded to the History API only
-    when it is this Signal K server: a loopback host on this server's own port.
-    A `historyServerUrl` of `localhost` at another port used to receive the
-    operator's cookie or bearer token, because only the hostname was checked.
-    It is now treated like another host and given `historyApiKey`, if set. "This
-    server" covers every port it listens on, picked the way Signal K picks
-    them (`PORT`, else `port`, else 3000; with TLS also `SSLPORT`, else
-    `sslport`, else 3443), so naming it explicitly, on its TLS port say,
-    keeps working; a 401 from a local service at another port says it was not
-    recognised as this server instead of calling it remote.
-  - **Security:** under systemd socket activation (`LISTEN_FDS`, the
-    `signalk-server-setup` port-80 install) the defaults 3000 and 3443 no
-    longer count as this server, since nothing of Signal K's listens there and
-    another service (Grafana on 3000, say) would have been sent the session.
-    A settings `port` or
-    `sslport` overridden by `PORT` or `SSLPORT` no longer counts either, and
-    `EXTERNALPORT` outside socket activation is no longer the port the default
-    History API URL is called on. With TLS on, that URL is now the HTTPS port
-    (`sslport`), not `port`, which carries only the redirect. A 401/403 from a
-    server that was sent the configured `historyApiKey` now shows the server's
-    error and says the key was rejected, instead of saying the session was not
-    sent.
-  - **Security:** under systemd socket activation, the default 3000 no longer
-    counts as this server (on an install whose socket is 80, Grafana often
-    holds 3000); the port is the one Signal K advertises, which
-    `signalk-server-setup` writes as the socket's own. With no valid port
-    known, the default History API URL is not called at all instead of
-    falling back to `localhost:3000`, and the reason is what the message
-    gives. A failed call names its cause (`fetch failed: ECONNREFUSED`), and
-    a rejected TLS certificate says how to make it verify
-    (`NODE_EXTRA_CA_CERTS`; see docs/history.md). The listener object is a
-    server internal plugins may not use, so it is not read. With TLS on,
-    only the HTTPS port counts (the HTTP port only redirects), a failed call
-    no longer quotes credentials from `historyServerUrl` back into the
-    panel or the prompt (a URL with a user name or password, or one that is
-    not a valid URL, is refused when the settings are read and never
-    called; the message names the setting or `SIGNALK_AI_BRIDGE_HISTORY_URL`
-    and says what to change, a URL with a query or fragment - even an empty
-    one - is refused too, and a setting of only spaces no longer hides
-    `SIGNALK_AI_BRIDGE_HISTORY_URL`), and the settings text no longer suggests a
-    `historyServerUrl` for a certificate localhost cannot verify.
-  - History API responses with a byte-order mark are read, as
-    `response.json()` reads them. Responses are read at most 16 MB far, so a
-    huge body is refused before it is held in the server's memory, and the
-    read does not wait on a cancel that never settles. Error bodies are read
-    at most 4 kB, keeping only the bytes within that limit. A History API
-    URL with a query or fragment after an API path is refused.
-  - The panel keeps a newer status when an older read fails.
-  - From CodeRabbit's review of the removal: a body whose declared length is
-    over the limit is refused without waiting on its cancel, and a move is
-    not made twice when the plugin restarts from the options it stored.
-  - A save the plugin was stopped during answers 503 saying what is stored:
-    the change, or, when its last write put the restart's options back, that
-    those are what is stored; it no longer answers "kept restarting" (409), and
-    a move no longer sends a stopped plugin's empty lists for the panel to
-    take as the selection.
-  - An error reply's body is waited for at most 2 s, by every request the
-    plugin makes (Ollama's client, the model preload, the History API,
-    TensorRT-LLM): the request's own timer used to stop once a non-2xx status
-    arrived, so a 500 whose body never came held a question, a re-tune (and
-    every streamed question behind it) or the history read for good.
-    TensorRT-LLM error JSON after a byte-order mark is read, as before.
-- **A shorter README, with the depth moved to `docs/`.** The README had grown
-  to 1,100 lines, and it is also the plugin's App Store page, so a new user
-  scrolled past 350 lines of Jetson memory tuning before reaching how to use
-  the panel. It is now a short landing page: what the plugin does, the two
-  parts it needs, quick start, compose files, the panel, the key settings and
-  a documentation index. The detailed sections moved unchanged to
-  `docs/jetson.md`, `docs/how-it-works.md`, `docs/history.md`,
-  `docs/settings.md` and `docs/development.md`, with their cross-links
-  updated.
+  See [Lookups](https://github.com/KEGustafsson/signalk-ai-bridge/blob/main/docs/how-it-works.md#lookups).
+- **Path selections can be put in priority order.** The `AI Path Selection` and
+  `History Context` cards list the saved paths with ↑/↓. When the context window
+  is full, earlier paths are kept first; until now the order was alphabetical, and
+  every save put it back. Newly ticked paths go to the end, and history reaches
+  the model in the stored order too. A move is made on the server against the
+  stored list (`POST /paths/move`), so it cannot undo what another browser
+  changed; when the path is no longer there, the card shows the list as stored.
 
 ### Changed
 
-- **The plugin settings are grouped into sections**, written for a boat
-  owner rather than a developer. The form opens with a short note on what AI
-  Bridge does and that it needs a model server (Ollama by default, not
-  included and installed separately), then one switch, **Turn on AI Bridge**,
-  and four sections, each a nested object in the plugin's options:
-  **AI model** (`aiModel`: server type, address, model name, API key, keep
-  loaded, load on start), **Answers** (`answers`: instructions, temperature,
-  top-p, longest answer, wait), **History in answers – optional** (`history`)
-  and **Advanced – GPU and memory** (`advanced`: context window, GPU layers,
-  automatic fitting, batch size, CPU threads). Field titles and descriptions
-  are short and plain, blank-means-default fields show what blank means, and
-  the technical detail moved to `docs/settings.md`, linked once from the form,
-  which now also lists the environment variables. Every default and every
-  stored value is unchanged; the server type reads Ollama / TensorRT-LLM or
-  NIM (NVIDIA), stored as `ollama` and `tensorrt-llm` as before.
-  The API key is shown only for a TensorRT-LLM or NIM server, and the history
-  settings only once **Include recent history** is on.
-  `lib/settings.cjs` holds the form and `readSettings()`, which turns the
-  sectioned options into the flat settings the plugin already read. Options
-  stored flat are still read, a key set nowhere still falls back to its
-  default or `SIGNALK_AI_BRIDGE_*` variable, and saving a path selection or
-  moving a path keeps every section as it is.
-  Settings saved by an earlier version are moved into the sections on the
-  first start (`migrateSettings()`), and shown in the form from the start
-  even while the plugin is off, so the form shows the stored values instead
-  of defaults that its first save would have put over them. A value
-  already in a section wins, the flat keys are removed, and the result is
-  stored once through the options write queue. The server log gets one line
-  naming the moved settings. Nothing is stored when nothing is flat or the
-  plugin is stopped, and a failed save is tried again on the next start.
-  A plugin that is off is never started, so until then `schema()` reads the
-  stored options (`app.readPluginOptions()`) and gives each field whose
-  setting is still flat that value as its default: the form shows it, and
-  a save stores it in its section rather than the default over it. A
-  stored value the field does not take keeps the field's usual default,
-  with a note in its description. Loading the form writes nothing, and a
-  server without `readPluginOptions()`, or one that fails, gets the usual
-  form.
-  Messages that name a setting use its new name and section ("Advanced →
-  Context window (tokens)", "History server address", "Turn on AI Bridge").
-
-- **The licence is now the European Union Public Licence v. 1.2
-  (EUPL-1.2)**, instead of Apache-2.0: `LICENSE` and the `license` field in
-  `package.json`.
-
-- CI tests on Node 24 and 26 (the reusable Signal K plugin CI and this
-  repository's own `ci` jobs); Node 22 is no longer in the matrix.
-
-- **Watchkeeper is its own plugin.** The background watch of every path,
-  developed for this release, moved to
-  [signalk-watchkeeper](https://github.com/KEGustafsson/signalk-watchkeeper)
-  before release: Ask AI and the watch have different needs, and the watch
-  needs no model at all.
-- **A question no longer pays for a timestamp on every leaf.** Each value in
-  the snapshot carried its ISO timestamp as a sibling key, which told the model
-  nothing about a value refreshed a second ago and cost more characters than the
-  value itself — measured on a 55-leaf snapshot, 62% of the context. Prompt
-  evaluation is GPU time charged before the first token, so that was the single
-  largest avoidable cost per question on a Jetson. A value that has gone more
-  than a minute without an update now carries `"<path>@": "stale for 5 min"`, in
-  words a small model reads correctly, and a current one carries nothing. Exact
-  paths get the same marker as wildcard leaves, so the default selection can at
-  last say that a fix is an hour old.
-
-- **The first request names the installed model.** The configured name is
-  resolved against the installed-model listing before the chat is sent, not
-  after it is rejected. The default `gemma4` is untagged, and Ollama rejects it
-  when only `gemma4:e2b-it-qat` is installed, so every question on a default
-  install paid one rejected request — and on the streaming route, where a
-  rejection cannot be retried mid-stream, fell back to a blocking generation and
-  never streamed. The fallback stays for a listing that was unreadable when the
-  question was asked.
-
-- **One installed-model listing serves the status poll and the questions after
-  it.** The listing is cached for 30 seconds and shared between the availability
-  probe, model resolution and the thinking-capability check. Every question used
-  to re-list the models — a round trip the panel's status poll had just made,
-  against the host that is also driving the GPU. A failed listing is not cached.
-
-- **Converted units are rounded to what an operator reads.** Angles and
-  temperatures to one decimal, speeds to two, in the live snapshot and in
-  history statistics alike. The system prompt tells the model to repeat values
-  as given, and a heading of `86.837462` reached the helm as exactly that.
-  Positions keep six decimals.
+- **The plugin settings are grouped into sections**, written for a boat owner
+  rather than a developer: one switch, **Turn on AI Bridge**, then **AI model**,
+  **Answers**, **History in answers – optional** and **Advanced – GPU and
+  memory**. The form says up front that a model server is needed and is not
+  included, and shows the API key and the history settings only when they apply.
+  No default has changed. The form shows settings stored by an earlier version
+  even while the plugin is off. See [Plugin settings](https://github.com/KEGustafsson/signalk-ai-bridge/blob/main/docs/settings.md).
+- **The licence is now the European Union Public Licence v. 1.2 (EUPL-1.2)**,
+  instead of Apache-2.0.
+- **Questions send less, so answers start sooner.** Every value used to carry a
+  timestamp: 62% of the vessel data sent, measured with 55 readings. Now only a
+  value that has gone more than a minute without an update is marked, in words:
+  "stale for 5 min". Exact paths get the mark too, so the default selection can
+  say that a fix is an hour old.
+- **Values are rounded to what an operator reads**: angles and temperatures to one
+  decimal, speeds to two, live and in history alike. Positions keep six decimals.
+- **Answers stream on a default install.** The model name is matched with the
+  installed models before the question is sent. Ollama used to reject the untagged
+  `gemma4` on every question, and the answer then came all at once.
+- **Fewer requests to the model server.** The list of installed models is kept for
+  30 seconds and shared between the status and the questions.
+- **A shorter README**, which is also the App Store page. The details moved to
+  [`docs/`](https://github.com/KEGustafsson/signalk-ai-bridge/tree/main/docs).
+- Watching every path in the background is a plugin of its own,
+  [signalk-watchkeeper](https://github.com/KEGustafsson/signalk-watchkeeper).
+- CI tests on Node 24 and 26; Node 22 is no longer in the matrix.
 
 ### Fixed
 
-- **An admin login may change the path selection on a server that allows
-  read-only visitors.** The write check's fallback for security strategies
-  without a request principal took the login status's `readOnlyAccess` for
-  the login's level; it is the server's "Allow Readonly Access" setting. It
-  now reads `userLevel`.
+- **A long question no longer pushes the vessel data out of the context window.**
+  The question's own length is now counted. Before, a question of a few thousand
+  characters could overrun the window, and the backend cut the prompt silently.
+- **An admin login may change the path selection on a server that allows read-only
+  visitors.** The check took the server's "Allow Readonly Access" setting for the
+  login's own level.
+- **Saves no longer undo each other.** Path selections and settings are written
+  one at a time, also across a restart of the plugin. When the plugin is stopped
+  during a save, the answer says what was stored.
+- **A model server that hangs cannot hold up the status page or later questions.**
+  Listing models and reading GPU use are given 15 seconds at most, whatever the
+  answer's time limit, and the text of an error reply 2 seconds.
+- **History errors say what is wrong**: the cause of a failed call
+  (`ECONNREFUSED`), how to make a rejected TLS certificate verify, or that the
+  history key was rejected. Replies starting with a byte-order mark are read, and
+  replies over 16 MB are refused before they fill the server's memory.
+- **"What was sent" shows the prompt that was sent**, also after the start-up
+  tuner has made the context window smaller.
+- The panel no longer goes back to an older status when a late or failed read
+  comes in after a newer one.
+- Every route answers the same error with the same HTTP status.
 
-- **A long question no longer pushes the vessel context out of the window.**
-  The context budget reserved a fixed overhead for the system prompt and the
-  instructions but nothing for the operator's question, which may be 4,000
-  characters — roughly a thousand tokens. The prompt then overran the window
-  and llama.cpp truncated it silently, in exactly the case the budget exists
-  to prevent. The question is now charged against the budget by length.
+### Security
 
-- **A wedged backend cannot hold the status page for the chat timeout.**
-  Listing models, reading GPU residency and reading model geometry were bounded
-  by `requestTimeoutMs` — two minutes by default, or forever at `0` — for calls
-  that take milliseconds. They are now capped at 15 seconds, whatever the chat
-  timeout says.
-
-- **The panel's "what was sent" shows the prompt that was sent.** After the
-  start-up tuner shrank the context window, the request preview was still built
-  against the configured one, so it could show vessel data the model never saw.
-
-- **Route errors map to HTTP status in one place.** `/ai/query`,
-  `/bridge/execute` and the path-selection route each carried their own
-  code-to-status ladder, and only one of them knew about `disabled` and
-  `timeout`.
+- **Your login is sent to the History API only when that is this Signal K
+  server**: a loopback address on the port the server itself listens on. Before,
+  any `localhost` address got it, whatever the port, so another service on the
+  same machine could receive your cookie or token. Any other address gets
+  **History API key**, if one is set. How the port is worked out, with TLS and
+  under systemd too, is in
+  [Vessel history](https://github.com/KEGustafsson/signalk-ai-bridge/blob/main/docs/history.md#servers-with-security-enabled).
+- **When the server's own port is not known, history is not read**, instead of
+  trying port 3000, where something else may be listening.
+- **A history address with a user name or password in it is never called**, nor
+  shown in the panel or sent to the model.
 
 ## [0.2.0-beta.1]
 

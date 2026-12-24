@@ -69,7 +69,8 @@ try {
     })
   );
   children.push(
-    spawnChild('npx', ['vite', '--host', '127.0.0.1', '--port', String(DEV_PORT), '--strictPort'], {
+    // Not through npx: stopping that would leave Vite running, and this script waiting for it.
+    spawnChild(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', String(DEV_PORT), '--strictPort'], {
       SIGNALK_AI_BRIDGE_DEV_TARGET: `http://127.0.0.1:${PREVIEW_PORT}`
     })
   );

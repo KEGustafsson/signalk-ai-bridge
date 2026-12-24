@@ -1,6 +1,6 @@
 {
   "name": "signalk-ai-bridge",
-  "version": "0.2.0-beta.1",
+  "version": "0.2.0-beta.2",
   "description": "Signal K AI Bridge plugin with embedded web UI for Ollama and Gemma4, AI trials",
   "license": "EUPL-1.2",
   "homepage": "https://github.com/KEGustafsson/signalk-ai-bridge#readme",
