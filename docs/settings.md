@@ -147,9 +147,10 @@ What the model answers from, and how it writes. Safe to leave as they are.
   asking again gets them converted twice. See [Units](how-it-works.md#units).
   With lookups on, a shorter instruction of their own takes the default's place,
   and what you added to the default, or wrote instead of it, follows that.
-  Blank uses `SIGNALK_AI_BRIDGE_SYSTEM_PROMPT`, or the default. Settings saved
-  with 0.1.0-beta.1 hold that version's default: if you never wrote your own
-  instructions, clear the field once to get today's
+  Blank uses `SIGNALK_AI_BRIDGE_SYSTEM_PROMPT` if the server has it set, and the
+  default only if not. Settings saved with 0.1.0-beta.1 hold that version's
+  default: if you never wrote your own instructions, here or in that variable,
+  clear the field once to get today's
 
 - **Creativity (temperature)** (`temperature`, default 0.2, 0 to 2)
   Lower values are more stable and literal, higher values more varied
